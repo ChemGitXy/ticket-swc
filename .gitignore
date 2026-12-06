@@ -1,4 +1,4 @@
-# Python
+# Python & Backend
 __pycache__/
 *.py[cod]
 *$py.class
@@ -10,23 +10,58 @@ venv/
 .ruff_cache/
 .coverage
 htmlcov/
+backend/tests/.tmp_test_storage/
 
-# Node / Frontend
+# Node, Frontend & Build/Download Caches
 node_modules/
+.npm/
+.pnpm-store/
+.yarn/
+.cache/
+.vite/
 frontend/dist/
 frontend/coverage/
 frontend/playwright-report/
 frontend/test-results/
+*.tsbuildinfo
 
-# Environment & Secrets
+# Environment, Secrets & Keys
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+*.crt
 
-# Runtime storage & temporary data
+# Agent & AI Assistant Configs
+.agents/
+AGENTS.md
+CLAUDE.md
+.claude/
+.cursor/
+.gemini/
+.windsurf/
+.aider*
+
+# Internal Specs, Prompts & Process Reports (keep docs/主视觉.jpg and user/admin/ops guides)
+docs/prompt.md
+docs/01_*.md
+docs/02_*.md
+docs/03_*.md
+docs/DECISIONS.md
+docs/TEST_REPORT.md
+docs/ACCEPTANCE_REPORT.md
+
+# Runtime Storage, Archives, Logs & OS/Editor Files
 storage/
 !storage/.gitkeep
 *.log
 tmp/
+temp/
+*.tar
+*.tar.gz
+*.bundle
+.vscode/
+.idea/
 .DS_Store
 Thumbs.db

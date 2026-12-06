@@ -1,5 +1,12 @@
 .git
 .agents
+AGENTS.md
+.env
+.env.*
+docs/*.md
+__pycache__
+*.pyc
+*.tsbuildinfo
 backend/.venv
 backend/.pytest_cache
 backend/.ruff_cache

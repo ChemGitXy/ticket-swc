@@ -33,7 +33,7 @@
 │   └── tests/              # Vitest 单元测试与 Playwright 端到端测试
 ├── deploy/                 # API/Web Dockerfile、Nginx 反向代理与限流配置、数据库初始化脚本
 ├── scripts/                # 容量压测脚本与数据库一致性备份/恢复脚本
-├── docs/                   # 需求/设计/部署原文档、决策记录、使用手册、测试报告与验收报告
+├── docs/                   # 晚会主视觉底图及学生、管理员与部署运维指南
 ├── compose.yaml            # 生产级一键启动编排（仅暴露 Nginx 入口，隔离内部网络）
 ├── compose.dev.yaml        # 本地开发端口映射覆盖配置
 └── .env.example            # 环境变量配置占位模板
@@ -100,11 +100,8 @@ npm run build
 npx playwright test
 ```
 
-## 5. 交付文档索引
+## 5. 使用与运维文档
 
-- [架构与设计决策记录（DECISIONS.md）](docs/DECISIONS.md)
 - [持票学生与接收同学使用说明（USER_GUIDE.md）](docs/USER_GUIDE.md)
 - [管理员操作手册（ADMIN_GUIDE.md）](docs/ADMIN_GUIDE.md)
 - [部署、安全防护与运维应急指南（DEPLOYMENT_AND_OPS.md）](docs/DEPLOYMENT_AND_OPS.md)
-- [自动化、浏览器与性能测试报告（TEST_REPORT.md）](docs/TEST_REPORT.md)
-- [功能与非功能逐项验收报告（ACCEPTANCE_REPORT.md）](docs/ACCEPTANCE_REPORT.md)
