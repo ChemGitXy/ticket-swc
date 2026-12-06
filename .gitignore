@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+frontend/coverage/
+frontend/playwright-report/
+frontend/test-results/
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Runtime storage & temporary data
+storage/
+!storage/.gitkeep
+*.log
+tmp/
+.DS_Store
+Thumbs.db

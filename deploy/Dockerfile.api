@@ -1,0 +1,51 @@
+FROM alpine:3.20
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    TZ=Asia/Shanghai
+
+RUN sed -i 's|https://dl-cdn.alpinelinux.org|http://mirrors.aliyun.com|g' /etc/apk/repositories && \
+    apk add --no-cache \
+        python3 \
+        py3-pip \
+        tzdata \
+        font-noto-cjk \
+        libpq \
+        jpeg \
+        zlib \
+        freetype \
+        lcms2 \
+        openjpeg \
+        tiff \
+        libwebp \
+        libffi \
+        ca-certificates && \
+    apk add --no-cache --virtual .build-deps \
+        build-base \
+        python3-dev \
+        postgresql-dev \
+        jpeg-dev \
+        zlib-dev \
+        freetype-dev \
+        libffi-dev \
+        openssl-dev
+
+WORKDIR /app
+
+COPY backend/pyproject.toml /app/pyproject.toml
+COPY backend/app /app/app
+COPY backend/migrations /app/migrations
+COPY backend/alembic.ini /app/alembic.ini
+COPY docs/主视觉.jpg /app/seed/主视觉.jpg
+
+RUN pip3 install --break-system-packages --prefer-binary -i https://mirrors.aliyun.com/pypi/simple/ --trusted-host mirrors.aliyun.com . && \
+    apk del .build-deps && \
+    addgroup -S ticket && adduser -S ticket -G ticket && \
+    mkdir -p /var/lib/event-ticket && chown -R ticket:ticket /var/lib/event-ticket /app
+
+USER ticket
+
+EXPOSE 8000
+
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
