@@ -159,6 +159,9 @@ services:
 networks:
   internal:
     driver: bridge
+    ipam:
+      config:
+        - subnet: 10.89.27.0/24
 
 volumes:
   postgres_data:
