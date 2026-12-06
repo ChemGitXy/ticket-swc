@@ -107,16 +107,25 @@ class SmtpMailSender:
         msg.set_content(text_body, charset="utf-8")
         msg.add_alternative(html_body, subtype="html", charset="utf-8")
 
-        context = ssl.create_default_context()
-        try:
+        def _make_tls_context(*, force_tls12: bool = False) -> ssl.SSLContext:
+            ctx = ssl.create_default_context()
+            if force_tls12:
+                ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+                try:
+                    ctx.set_ciphers("DEFAULT:@SECLEVEL=1")
+                except ssl.SSLError:
+                    pass
+            return ctx
+
+        def _deliver_with_context(ctx: ssl.SSLContext) -> None:
             if s.smtp_tls_mode == "ssl":
-                with smtplib.SMTP_SSL(s.smtp_host, s.smtp_port, timeout=20, context=context) as client:
+                with smtplib.SMTP_SSL(s.smtp_host, s.smtp_port, timeout=20, context=ctx) as client:
                     client.login(s.smtp_username, s.smtp_auth_code)
                     client.send_message(msg)
             elif s.smtp_tls_mode == "starttls":
                 with smtplib.SMTP(s.smtp_host, s.smtp_port, timeout=20) as client:
                     client.ehlo()
-                    client.starttls(context=context)
+                    client.starttls(context=ctx)
                     client.ehlo()
                     client.login(s.smtp_username, s.smtp_auth_code)
                     client.send_message(msg)
@@ -125,6 +134,13 @@ class SmtpMailSender:
                     if s.smtp_username and s.smtp_auth_code:
                         client.login(s.smtp_username, s.smtp_auth_code)
                     client.send_message(msg)
+
+        try:
+            try:
+                _deliver_with_context(_make_tls_context(force_tls12=False))
+            except ssl.SSLEOFError:
+                # 兼容 OpenSSL 3.3 与 163 等国内邮件服务器在 TLS 1.3 协商阶段的握手截断，保持严格证书校验回退 TLS 1.2
+                _deliver_with_context(_make_tls_context(force_tls12=True))
         except smtplib.SMTPRecipientsRefused as exc:
             raise MailDeliveryError("收件人邮箱地址被邮件服务器拒收", permanent=True) from exc
         except smtplib.SMTPAuthenticationError as exc:
