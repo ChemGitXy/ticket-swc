@@ -70,8 +70,8 @@ def ensure_event_config(db: Session, *, for_update: bool = False) -> EventConfig
         bg_rel_path = "templates/default_key_visual.jpg"
 
     now = utcnow()
-    default_starts = datetime(2026, 12, 27, 18, 30, 0, tzinfo=SHANGHAI_TZ).astimezone(timezone.utc)
-    default_deadline = datetime(2026, 12, 27, 12, 0, 0, tzinfo=SHANGHAI_TZ).astimezone(timezone.utc)
+    default_starts = datetime(2026, 12, 16, 18, 30, 0, tzinfo=SHANGHAI_TZ).astimezone(timezone.utc)
+    default_deadline = datetime(2026, 12, 16, 12, 0, 0, tzinfo=SHANGHAI_TZ).astimezone(timezone.utc)
     if default_deadline <= now:
         default_deadline = now + timedelta(days=14)
         default_starts = default_deadline + timedelta(hours=6)
@@ -81,7 +81,7 @@ def ensure_event_config(db: Session, *, for_update: bool = False) -> EventConfig
         singleton_key=1,
         title="东北大学软件学院 2027 年元旦晚会",
         theme="吉羊献瑞 码绘华章",
-        venue="东北大学浑南校区学生活动中心礼堂",
+        venue="东北大学浑南校区大学生活动中心多功能厅",
         description=(
             "欢迎参加东北大学软件学院 2027 年元旦晚会！请凭本人电子票及有效学生证件按时入场。"
             "票面二维码包含个人身份信息，请勿公开分享至社交平台；晚会现场抽奖以您的唯一票号为准。"
