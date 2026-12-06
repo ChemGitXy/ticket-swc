@@ -5,6 +5,7 @@ import io
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
+from app.modules.mail.templates import render_mail_content
 from app.worker import run_worker_cycle
 from tests.conftest import login_as_admin, make_excel_bytes, read_sandbox_mails
 
@@ -142,3 +143,26 @@ def test_import_validation_idempotency_range_lock_and_mail_retry(app):
     dash = admin.get("/api/v1/admin/dashboard").json()["data"]
     assert dash["valid_tickets_count"] == 3
     assert dash["imported_users_count"] == 3
+
+
+def test_mail_template_plain_credential_and_readable_time():
+    text_body, html_body = render_mail_content(
+        "RESET_CREDENTIAL",
+        {
+            "name": "张测试",
+            "student_id": "20230001",
+            "credential": "TestCred_AbCdEfGh123456",
+            "event_title": "东北大学软件学院 2027 年元旦晚会",
+            "event_theme": "吉羊献瑞 码绘华章",
+            "venue": "东北大学浑南校区学生活动中心礼堂",
+            "starts_at": "2026-12-27T18:30:00+08:00",
+            "public_url": "http://127.0.0.1:8080",
+            "contact_info": "如遗失登录凭证，请联系软件学院晚会票务组（邮箱：ticket@example.edu.cn）",
+        },
+    )
+    assert "登录凭证：TestCred_AbCdEfGh123456" in text_body
+    assert "2026年12月27日 18:30" in text_body
+    assert "<code" not in html_body
+    assert "TestCred_AbCdEfGh123456" in html_body
+    assert "2026年12月27日 18:30" in html_body
+
