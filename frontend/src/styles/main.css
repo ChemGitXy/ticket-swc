@@ -1,0 +1,72 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  }
+
+  body {
+    background-color: #faf4eb;
+    color: #261714;
+    min-height: 100dvh;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.safe-bottom {
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+
+/* 纸质票根撕票齿孔修饰 */
+.ticket-stub-card {
+  position: relative;
+  background: #fffdf9;
+  border: 1px solid #e5d3bc;
+  border-radius: 14px;
+}
+
+.ticket-perforation {
+  position: relative;
+  border-top: 1px dashed #dcc3a1;
+}
+
+.ticket-perforation::before,
+.ticket-perforation::after {
+  content: '';
+  position: absolute;
+  top: -9px;
+  width: 18px;
+  height: 18px;
+  background-color: #faf4eb;
+  border: 1px solid #e5d3bc;
+  border-radius: 9999px;
+}
+
+.ticket-perforation::before {
+  left: -10px;
+  border-left-color: transparent;
+  transform: rotate(45deg);
+}
+
+.ticket-perforation::after {
+  right: -10px;
+  border-right-color: transparent;
+  transform: rotate(45deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
