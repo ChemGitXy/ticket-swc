@@ -344,7 +344,10 @@ def revoke_ticket(
     # 按固定顺序加锁：event_config -> ticket -> transfer
     _event = ensure_event_config(db, for_update=True)
     ticket = db.execute(
-        select(Ticket).where(Ticket.id == ticket_id).with_for_update()
+        select(Ticket)
+        .where(Ticket.id == ticket_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if ticket is None:
         raise not_found("未找到该电子票")
@@ -357,6 +360,7 @@ def revoke_ticket(
         select(Transfer)
         .where(Transfer.ticket_id == ticket.id, Transfer.state == "PENDING")
         .with_for_update()
+        .execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if pending_tr is not None:
         pending_tr.state = "CANCELLED"

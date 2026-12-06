@@ -3,7 +3,7 @@ import { onMounted, ref } from 'vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { apiRequest, HttpApiError } from '@/api/client'
 import { useToastStore } from '@/stores/toast'
-import { formatShanghaiDateTime } from '@/utils/format'
+import { formatShanghaiDateTime, triggerBrowserDownload } from '@/utils/format'
 import { Download, Ban, Search } from 'lucide-vue-next'
 
 interface AdminTicketItem {
@@ -97,7 +97,7 @@ function applySearch() {
 }
 
 function downloadExport() {
-  window.open('/api/v1/admin/export/tickets', '_blank')
+  triggerBrowserDownload('/api/v1/admin/export/tickets')
 }
 
 onMounted(loadTickets)

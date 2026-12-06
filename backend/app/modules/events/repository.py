@@ -9,7 +9,7 @@ from app.db.models import EventConfig, Ticket
 def get_event_config(db: Session, *, for_update: bool = False) -> EventConfig | None:
     stmt = select(EventConfig).where(EventConfig.singleton_key == 1)
     if for_update:
-        stmt = stmt.with_for_update()
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     return db.execute(stmt).scalar_one_or_none()
 
 

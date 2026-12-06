@@ -322,7 +322,12 @@ def process_single_mail_job(
 ) -> str:
     """处理单条已领取邮件任务，返回最终状态。"""
     mail_sender = sender or build_mail_sender()
-    job = db.execute(select(MailJob).where(MailJob.id == job_id).with_for_update()).scalar_one_or_none()
+    job = db.execute(
+        select(MailJob)
+        .where(MailJob.id == job_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
     if job is None or job.state == "SENT":
         return "SKIPPED"
 

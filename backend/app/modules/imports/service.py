@@ -388,7 +388,10 @@ def commit_import_batch(
     # 严格按约定锁定顺序：先锁 event_config，再锁 import_batch
     event = ensure_event_config(db, for_update=True)
     batch = db.execute(
-        select(ImportBatch).where(ImportBatch.id == batch_id).with_for_update()
+        select(ImportBatch)
+        .where(ImportBatch.id == batch_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     ).scalar_one()
 
     if batch.state == "COMMITTED":

@@ -1,0 +1,142 @@
+from __future__ import annotations
+
+import io
+from datetime import timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+from sqlalchemy import update
+
+from app.cli import init_admin_command
+from app.core.logging import sanitize_log_text
+from app.core.security import (
+    decrypt_mail_payload,
+    encrypt_mail_payload,
+    mask_email,
+    mask_name,
+    mask_student_id,
+    validate_safe_person_field,
+)
+from app.db.base import utcnow
+from app.db.models import MailJob
+from app.db.session import get_session_factory
+from app.modules.mail.service import claim_due_mail_jobs
+from app.worker import run_worker_cycle
+from tests.conftest import login_as_admin, make_excel_bytes
+from tests.test_tickets_and_qr import decode_qr_from_png
+
+
+def test_security_masking_encryption_and_log_desensitization():
+    assert mask_name("张三") == "张*"
+    assert mask_name("欧阳修") == "欧*修"
+    assert mask_student_id("20230001") == "2023**01"
+    assert mask_email("student1@example.com") == "st***@example.com"
+
+    payload = {"name": "王小明", "credential": "AbCdEfGh1234567890_XYZ"}
+    cipher = encrypt_mail_payload(payload)
+    assert "AbCdEfGh" not in cipher
+    assert decrypt_mail_payload(cipher) == payload
+
+    log_str = sanitize_log_text("login failed credential=secret123 user=alice@example.com")
+    assert "secret123" not in log_str
+    assert "alice@example.com" not in log_str
+
+    with pytest.raises(ValueError):
+        validate_safe_person_field("张,三", "姓名")
+    with pytest.raises(ValueError):
+        validate_safe_person_field("2023\n01", "学号")
+
+
+def test_unique_admin_cli_constraint():
+    # conftest 已初始化唯一管理员 admin，尝试创建第二个不同名管理员必须失败返回非0
+    rc_other = init_admin_command(
+        username="second_admin",
+        password="AnotherStrongPass#1",
+        password_stdin=False,
+        reset_existing=False,
+    )
+    assert rc_other == 1
+
+    # 带 --reset 更新唯一管理员密码应成功返回 0
+    rc_reset = init_admin_command(
+        username="admin",
+        password="UpdatedAdminPass#2027",
+        password_stdin=False,
+        reset_existing=True,
+    )
+    assert rc_reset == 0
+
+
+def test_mail_payload_scrubbing_and_lease_recovery(app):
+    admin = TestClient(app)
+    csrf = login_as_admin(admin)
+
+    xlsx = make_excel_bytes([["测试生", "20238888", "scrub@example.com"]])
+    b_id = admin.post(
+        "/api/v1/admin/imports",
+        files={"file": ("s.xlsx", xlsx, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        headers={"X-CSRF-Token": csrf},
+    ).json()["data"]["id"]
+    admin.post(f"/api/v1/admin/imports/{b_id}/commit", headers={"X-CSRF-Token": csrf})
+    admin.post("/api/v1/admin/mail/send", json={"confirm": True}, headers={"X-CSRF-Token": csrf})
+
+    # 模拟某个 Worker 领取任务后进程崩溃导致租约过期
+    with get_session_factory()() as db:
+        claimed = claim_due_mail_jobs(db, batch_size=5)
+        assert len(claimed) == 1
+        job_id = claimed[0]
+        db.execute(
+            update(MailJob)
+            .where(MailJob.id == job_id)
+            .values(lease_until=utcnow() - timedelta(seconds=5))
+        )
+        db.commit()
+
+    # 新一轮 Worker 自动回收超时租约并成功发送
+    assert run_worker_cycle(respect_rate_limit=False) == 1
+
+    # 模拟发送完成超过 10 分钟确认窗口后，触发自动清理加密载荷
+    with get_session_factory()() as db:
+        db.execute(
+            update(MailJob)
+            .where(MailJob.id == job_id)
+            .values(sent_at=utcnow() - timedelta(minutes=15))
+        )
+        db.commit()
+        claim_due_mail_jobs(db, batch_size=5)
+        db.commit()
+        scrubbed_job = db.get(MailJob, job_id)
+        assert scrubbed_job is not None
+        assert scrubbed_job.encrypted_payload is None
+        assert scrubbed_job.payload_scrubbed_at is not None
+
+
+def test_admin_upload_custom_template_and_preview_qr(app):
+    admin = TestClient(app)
+    csrf = login_as_admin(admin)
+
+    # 生成一张合法 PNG 背景上传并切换为整图叠加模式
+    img = Image.new("RGB", (900, 1400), "#FAF3E6")
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+
+    tpl_json = (
+        '{"layout_mode":"full_overlay","canvas_width":900,"canvas_height":1400,'
+        '"poster_height":500,"ticket_no_x":60,"ticket_no_y":960,"ticket_no_font_size":64,'
+        '"ticket_no_color":"#C82814","qr_x":520,"qr_y":920,"qr_size":300,'
+        '"show_holder_info":true,"holder_x":60,"holder_y":1080,"holder_font_size":28,'
+        '"holder_color":"#261714"}'
+    )
+    up_resp = admin.post(
+        "/api/v1/admin/template",
+        data={"template_config": tpl_json},
+        files={"background": ("custom_bg.png", buf.getvalue(), "image/png")},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert up_resp.status_code == 200
+    assert up_resp.json()["data"]["template_config"]["layout_mode"] == "full_overlay"
+
+    prev = admin.get("/api/v1/admin/template/preview")
+    assert prev.status_code == 200
+    assert decode_qr_from_png(prev.content) == "张三,20230001,0086"

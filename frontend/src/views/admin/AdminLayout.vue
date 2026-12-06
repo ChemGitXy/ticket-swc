@@ -2,6 +2,7 @@
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { useAdminAuthStore } from '@/stores/adminAuth'
 import { useToastStore } from '@/stores/toast'
+import { triggerBrowserDownload } from '@/utils/format'
 import {
   LayoutDashboard,
   Settings2,
@@ -38,7 +39,7 @@ async function handleLogout() {
 }
 
 function triggerExport() {
-  window.open('/api/v1/admin/export/tickets', '_blank')
+  triggerBrowserDownload('/api/v1/admin/export/tickets')
 }
 </script>
 

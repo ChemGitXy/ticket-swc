@@ -1,0 +1,12 @@
+.git
+.agents
+backend/.venv
+backend/.pytest_cache
+backend/.ruff_cache
+backend/tests/.tmp_test_storage
+frontend/node_modules
+frontend/dist
+frontend/playwright-report
+frontend/test-results
+storage
+*.log

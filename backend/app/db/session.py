@@ -15,8 +15,8 @@ def _build_engine(database_url: str) -> Engine:
     return create_engine(
         database_url,
         pool_pre_ping=True,
-        pool_size=20,
-        max_overflow=30,
+        pool_size=8,
+        max_overflow=12,
         pool_timeout=15,
         future=True,
     )

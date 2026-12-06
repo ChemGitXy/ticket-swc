@@ -20,10 +20,19 @@ def verify_same_origin(request: Request) -> None:
         return
     parsed_origin = urlparse(origin)
     origin_host = parsed_origin.netloc.lower()
-    req_host = (request.headers.get("host") or request.url.netloc).lower()
+    req_host = (
+        request.headers.get("x-forwarded-host")
+        or request.headers.get("host")
+        or request.url.netloc
+    ).lower()
     public_host = urlparse(get_settings().public_base_url).netloc.lower()
 
     allowed = {req_host, public_host}
+    for h in list(allowed):
+        if h.startswith("localhost"):
+            allowed.add(h.replace("localhost", "127.0.0.1", 1))
+        elif h.startswith("127.0.0.1"):
+            allowed.add(h.replace("127.0.0.1", "localhost", 1))
     if get_settings().app_env != "production":
         allowed.update({"localhost:5173", "127.0.0.1:5173", "localhost:8080", "127.0.0.1:8080"})
 

@@ -88,6 +88,15 @@ export function mailKindLabel(kind: string): string {
   return map[kind] || kind
 }
 
+export function triggerBrowserDownload(url: string) {
+  const link = document.createElement('a')
+  link.href = url
+  link.style.display = 'none'
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+}
+
 export async function copyTextSafely(text: string): Promise<boolean> {
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
     try {

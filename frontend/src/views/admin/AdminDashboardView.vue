@@ -4,7 +4,7 @@ import { RouterLink } from 'vue-router'
 import { apiRequest, HttpApiError } from '@/api/client'
 import { useToastStore } from '@/stores/toast'
 import type { AdminEventInfo } from '@/types/api'
-import { formatShanghaiDateTime } from '@/utils/format'
+import { formatShanghaiDateTime, triggerBrowserDownload } from '@/utils/format'
 import { Download, RefreshCw, ArrowRight } from 'lucide-vue-next'
 
 interface DashboardData {
@@ -43,7 +43,7 @@ async function loadStats() {
 }
 
 function downloadExport() {
-  window.open('/api/v1/admin/export/tickets', '_blank')
+  triggerBrowserDownload('/api/v1/admin/export/tickets')
 }
 
 onMounted(loadStats)

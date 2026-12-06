@@ -103,7 +103,10 @@ def create_transfer(
         raise conflict("已超过晚会全局转票截止时间，无法发起新的转票", code="TRANSFER_DEADLINE_PASSED")
 
     ticket = db.execute(
-        select(Ticket).where(Ticket.id == ticket_id).with_for_update()
+        select(Ticket)
+        .where(Ticket.id == ticket_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if ticket is None or ticket.owner_id != sender.id:
         raise not_found("未找到该电子票或该票不在您的名下")
@@ -117,6 +120,7 @@ def create_transfer(
             select(Transfer)
             .where(Transfer.ticket_id == ticket.id, Transfer.state == "PENDING")
             .with_for_update()
+            .execution_options(populate_existing=True)
         ).scalar_one_or_none()
         if existing_pending is not None:
             if existing_pending.expires_at <= now:
@@ -265,17 +269,25 @@ def cancel_transfer(
     sender: User,
     transfer_id: uuid.UUID,
 ) -> dict[str, Any]:
-    # 先查基本关联以遵循固定加锁顺序：event_config -> ticket -> transfer
-    tr_preview = db.get(Transfer, transfer_id)
-    if tr_preview is None or tr_preview.sender_id != sender.id:
+    # 先查标量主键关联以遵循固定加锁顺序：event_config -> ticket -> transfer
+    tr_row = db.execute(
+        select(Transfer.ticket_id, Transfer.sender_id).where(Transfer.id == transfer_id)
+    ).one_or_none()
+    if tr_row is None or tr_row[1] != sender.id:
         raise not_found("未找到该转让记录或无权操作")
 
     event = ensure_event_config(db, for_update=True)
     ticket = db.execute(
-        select(Ticket).where(Ticket.id == tr_preview.ticket_id).with_for_update()
+        select(Ticket)
+        .where(Ticket.id == tr_row[0])
+        .with_for_update()
+        .execution_options(populate_existing=True)
     ).scalar_one()
     transfer = db.execute(
-        select(Transfer).where(Transfer.id == transfer_id).with_for_update()
+        select(Transfer)
+        .where(Transfer.id == transfer_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     ).scalar_one()
 
     now = utcnow()
@@ -583,10 +595,10 @@ def accept_invite(
     token_hash = hash_token(raw_token.strip())
 
     # 预先定位记录主键以便按固定顺序加行锁：event_config -> ticket -> transfer -> user
-    tr_lookup = db.execute(
-        select(Transfer).where(Transfer.invite_token_hash == token_hash)
-    ).scalar_one_or_none()
-    if tr_lookup is None:
+    tr_keys = db.execute(
+        select(Transfer.id, Transfer.ticket_id).where(Transfer.invite_token_hash == token_hash)
+    ).one_or_none()
+    if tr_keys is None:
         raise not_found("转票链接无效或不存在", code="INVITE_NOT_FOUND")
 
     # 先判断当前是否有已登录用户（若有登录态且将以其身份接收，强制校验 CSRF）
@@ -602,10 +614,16 @@ def accept_invite(
 
     event = ensure_event_config(db, for_update=True)
     ticket = db.execute(
-        select(Ticket).where(Ticket.id == tr_lookup.ticket_id).with_for_update()
+        select(Ticket)
+        .where(Ticket.id == tr_keys[1])
+        .with_for_update()
+        .execution_options(populate_existing=True)
     ).scalar_one()
     transfer = db.execute(
-        select(Transfer).where(Transfer.id == tr_lookup.id).with_for_update()
+        select(Transfer)
+        .where(Transfer.id == tr_keys[0])
+        .with_for_update()
+        .execution_options(populate_existing=True)
     ).scalar_one()
 
     now = utcnow()
@@ -635,7 +653,10 @@ def accept_invite(
         raise conflict("票据状态已变更，请刷新页面查看最新结果", code="TICKET_STATE_CONFLICT")
 
     existing_target_user = db.execute(
-        select(User).where(User.student_id == transfer.target_student_id).with_for_update()
+        select(User)
+        .where(User.student_id == transfer.target_student_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     ).scalar_one_or_none()
 
     created_new_account = False
@@ -758,10 +779,10 @@ def reject_invite(
 ) -> dict[str, Any]:
     token_hash = hash_token(raw_token.strip())
 
-    tr_lookup = db.execute(
-        select(Transfer).where(Transfer.invite_token_hash == token_hash)
-    ).scalar_one_or_none()
-    if tr_lookup is None:
+    tr_keys = db.execute(
+        select(Transfer.id, Transfer.ticket_id).where(Transfer.invite_token_hash == token_hash)
+    ).one_or_none()
+    if tr_keys is None:
         raise not_found("转票链接无效或不存在", code="INVITE_NOT_FOUND")
 
     logged_in_user: User | None = None
@@ -776,10 +797,16 @@ def reject_invite(
 
     event = ensure_event_config(db, for_update=True)
     ticket = db.execute(
-        select(Ticket).where(Ticket.id == tr_lookup.ticket_id).with_for_update()
+        select(Ticket)
+        .where(Ticket.id == tr_keys[1])
+        .with_for_update()
+        .execution_options(populate_existing=True)
     ).scalar_one()
     transfer = db.execute(
-        select(Transfer).where(Transfer.id == tr_lookup.id).with_for_update()
+        select(Transfer)
+        .where(Transfer.id == tr_keys[0])
+        .with_for_update()
+        .execution_options(populate_existing=True)
     ).scalar_one()
 
     now = utcnow()
