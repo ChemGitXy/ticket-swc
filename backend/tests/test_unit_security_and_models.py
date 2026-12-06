@@ -140,3 +140,24 @@ def test_admin_upload_custom_template_and_preview_qr(app):
     prev = admin.get("/api/v1/admin/template/preview")
     assert prev.status_code == 200
     assert decode_qr_from_png(prev.content) == "张三,20230001,0086"
+
+    # 测试实时草稿预览接口（自定义票面文案、前缀与字号间距，不落库仍可实时渲染扫码）
+    draft_resp = admin.post(
+        "/api/v1/admin/template/preview-render",
+        json={
+            "template_config": {
+                "layout_mode": "poster_with_stub",
+                "title_override": "2027 软院跨年嘉年华入场券",
+                "ticket_no_prefix": "#",
+                "title_font_size": 44,
+                "perforation_y": 1000,
+            },
+            "sample_name": "李轩宇",
+            "sample_student_id": "20237000",
+            "sample_ticket_no": "0294",
+        },
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert draft_resp.status_code == 200
+    assert draft_resp.headers["content-type"] == "image/png"
+    assert decode_qr_from_png(draft_resp.content) == "李轩宇,20237000,0294"

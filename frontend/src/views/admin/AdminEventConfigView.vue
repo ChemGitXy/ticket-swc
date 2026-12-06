@@ -1,18 +1,17 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
+import { RouterLink } from 'vue-router'
 import { apiRequest, HttpApiError } from '@/api/client'
 import { useToastStore } from '@/stores/toast'
-import type { AdminEventInfo, TemplateConfig } from '@/types/api'
+import type { AdminEventInfo } from '@/types/api'
 import { fromDatetimeLocalToIso, toDatetimeLocalValue } from '@/utils/format'
-import { Save, Upload, RefreshCw } from 'lucide-vue-next'
+import { Save, Palette, ArrowRight } from 'lucide-vue-next'
 
 const toast = useToastStore()
 const loading = ref(true)
 const savingBasic = ref(false)
-const savingTemplate = ref(false)
 const eventInfo = ref<AdminEventInfo | null>(null)
 const previewStamp = ref(Date.now())
-const selectedBgFile = ref<File | null>(null)
 
 const basicForm = reactive({
   title: '',
@@ -28,25 +27,6 @@ const basicForm = reactive({
   reason: '',
 })
 
-const tplForm = reactive<TemplateConfig>({
-  layout_mode: 'poster_with_stub',
-  canvas_width: 1080,
-  canvas_height: 1620,
-  poster_height: 604,
-  ticket_no_x: 84,
-  ticket_no_y: 1150,
-  ticket_no_font_size: 84,
-  ticket_no_color: '#C82814',
-  qr_x: 676,
-  qr_y: 1044,
-  qr_size: 320,
-  show_holder_info: true,
-  holder_x: 84,
-  holder_y: 1308,
-  holder_font_size: 30,
-  holder_color: '#4A352D',
-})
-
 function populateForms(data: AdminEventInfo) {
   eventInfo.value = data
   basicForm.title = data.title
@@ -60,7 +40,6 @@ function populateForms(data: AdminEventInfo) {
   basicForm.ticket_max = data.ticket_max
   basicForm.ticket_width = data.ticket_width
   basicForm.reason = ''
-  Object.assign(tplForm, data.template_config)
   previewStamp.value = Date.now()
 }
 
@@ -105,34 +84,6 @@ async function handleSaveBasic() {
     toast.error(err instanceof HttpApiError ? err.message : '保存失败')
   } finally {
     savingBasic.value = false
-  }
-}
-
-function onFileSelected(ev: Event) {
-  const input = ev.target as HTMLInputElement
-  selectedBgFile.value = input.files?.[0] ?? null
-}
-
-async function handleSaveTemplate() {
-  savingTemplate.value = true
-  try {
-    const fd = new FormData()
-    fd.append('template_config', JSON.stringify(tplForm))
-    if (selectedBgFile.value) {
-      fd.append('background', selectedBgFile.value)
-    }
-    const res = await apiRequest<AdminEventInfo>('/admin/template', {
-      method: 'POST',
-      scope: 'admin',
-      body: fd,
-    })
-    selectedBgFile.value = null
-    populateForms(res)
-    toast.success('电子票背景与坐标配置已更新，实时预览已刷新')
-  } catch (err) {
-    toast.error(err instanceof HttpApiError ? err.message : '更新票面配置失败')
-  } finally {
-    savingTemplate.value = false
   }
 }
 
@@ -283,126 +234,27 @@ onMounted(loadEvent)
         </div>
       </form>
 
-      <!-- 第二部分：电子票背景上传、坐标配置与实时预览 -->
-      <div class="grid gap-6 lg:grid-cols-12">
-        <form
-          class="rounded-xl border border-gala-border bg-[#FFFDF9] p-6 shadow-panel space-y-4 lg:col-span-7"
-          @submit.prevent="handleSaveTemplate"
-        >
-          <h3 class="text-base font-bold text-gala-ink">2. 电子票背景图片与元素坐标配置</h3>
-
-          <div class="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label class="block text-xs font-medium text-gala-ink">票面布局模式</label>
-              <select
-                v-model="tplForm.layout_mode"
-                class="mt-1 block min-h-[40px] w-full rounded-lg border border-gala-border bg-white px-3 text-sm"
-              >
-                <option value="poster_with_stub">横版主视觉 + 底部入场券票根（推荐）</option>
-                <option value="full_overlay">整张竖版背景图直接坐标叠加</option>
-              </select>
-            </div>
-
-            <div>
-              <label class="block text-xs font-medium text-gala-ink">更换主视觉/背景图（PNG/JPEG ≤10MB）</label>
-              <label class="mt-1 flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg border border-dashed border-gala-border bg-white px-3 text-xs text-gala-inkMuted hover:border-gala-crimson">
-                <Upload class="h-4 w-4 shrink-0 text-gala-crimson" />
-                <span class="truncate">{{ selectedBgFile ? selectedBgFile.name : '点击选择新图片（留空保留当前主视觉）' }}</span>
-                <input type="file" accept="image/png,image/jpeg" class="hidden" @change="onFileSelected" />
-              </label>
-            </div>
+      <!-- 票面视觉与排版精细设计快捷跳转卡片 -->
+      <section class="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-gala-border bg-[#FFFDF9] p-6 shadow-panel">
+        <div class="flex items-start gap-3.5">
+          <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gala-crimson/10 text-gala-crimson">
+            <Palette class="h-5 w-5" />
           </div>
-
-          <div class="grid grid-cols-3 gap-3">
-            <div>
-              <label class="block text-xs text-gala-inkMuted">画布宽度 (px)</label>
-              <input v-model.number="tplForm.canvas_width" type="number" class="mt-1 w-full rounded-lg border border-gala-border bg-white px-2.5 py-2 font-mono text-xs" />
-            </div>
-            <div>
-              <label class="block text-xs text-gala-inkMuted">画布高度 (px)</label>
-              <input v-model.number="tplForm.canvas_height" type="number" class="mt-1 w-full rounded-lg border border-gala-border bg-white px-2.5 py-2 font-mono text-xs" />
-            </div>
-            <div>
-              <label class="block text-xs text-gala-inkMuted">顶部主视觉高度</label>
-              <input v-model.number="tplForm.poster_height" type="number" class="mt-1 w-full rounded-lg border border-gala-border bg-white px-2.5 py-2 font-mono text-xs" />
-            </div>
-          </div>
-
-          <div class="grid grid-cols-4 gap-3 border-t border-gala-border/60 pt-3">
-            <div>
-              <label class="block text-xs text-gala-inkMuted">票号 X</label>
-              <input v-model.number="tplForm.ticket_no_x" type="number" class="mt-1 w-full rounded-lg border border-gala-border bg-white px-2.5 py-2 font-mono text-xs" />
-            </div>
-            <div>
-              <label class="block text-xs text-gala-inkMuted">票号 Y</label>
-              <input v-model.number="tplForm.ticket_no_y" type="number" class="mt-1 w-full rounded-lg border border-gala-border bg-white px-2.5 py-2 font-mono text-xs" />
-            </div>
-            <div>
-              <label class="block text-xs text-gala-inkMuted">票号字号</label>
-              <input v-model.number="tplForm.ticket_no_font_size" type="number" class="mt-1 w-full rounded-lg border border-gala-border bg-white px-2.5 py-2 font-mono text-xs" />
-            </div>
-            <div>
-              <label class="block text-xs text-gala-inkMuted">票号颜色</label>
-              <input v-model="tplForm.ticket_no_color" type="text" class="mt-1 w-full rounded-lg border border-gala-border bg-white px-2.5 py-2 font-mono text-xs" />
-            </div>
-          </div>
-
-          <div class="grid grid-cols-3 gap-3 border-t border-gala-border/60 pt-3">
-            <div>
-              <label class="block text-xs text-gala-inkMuted">二维码 X</label>
-              <input v-model.number="tplForm.qr_x" type="number" class="mt-1 w-full rounded-lg border border-gala-border bg-white px-2.5 py-2 font-mono text-xs" />
-            </div>
-            <div>
-              <label class="block text-xs text-gala-inkMuted">二维码 Y</label>
-              <input v-model.number="tplForm.qr_y" type="number" class="mt-1 w-full rounded-lg border border-gala-border bg-white px-2.5 py-2 font-mono text-xs" />
-            </div>
-            <div>
-              <label class="block text-xs text-gala-inkMuted">二维码边长 (px)</label>
-              <input v-model.number="tplForm.qr_size" type="number" class="mt-1 w-full rounded-lg border border-gala-border bg-white px-2.5 py-2 font-mono text-xs" />
-            </div>
-          </div>
-
-          <div class="flex items-center justify-between border-t border-gala-border/60 pt-3">
-            <label class="inline-flex items-center gap-2 text-xs text-gala-ink">
-              <input v-model="tplForm.show_holder_info" type="checkbox" class="h-4 w-4 rounded text-gala-crimson" />
-              <span>在票面展示脱敏持票人姓名与学号</span>
-            </label>
-            <button
-              type="submit"
-              :disabled="savingTemplate"
-              class="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-gala-crimson px-5 text-xs font-semibold text-white hover:bg-gala-crimsonDark disabled:opacity-60"
-            >
-              <Save class="h-4 w-4" />
-              <span>{{ savingTemplate ? '正在渲染更新…' : '保存票面模板并刷新预览' }}</span>
-            </button>
-          </div>
-        </form>
-
-        <!-- 右侧服务端真实合成预览 -->
-        <div class="rounded-xl border border-gala-border bg-[#FFFDF9] p-5 shadow-panel lg:col-span-5">
-          <div class="flex items-center justify-between pb-3">
-            <div>
-              <h3 class="text-sm font-bold text-gala-ink">服务端合成效果预览</h3>
-              <p class="text-xs text-gala-inkMuted">模板版本 v{{ eventInfo.template_version }}（示例数据：张三,20230001）</p>
-            </div>
-            <button
-              type="button"
-              class="inline-flex items-center gap-1 rounded-md border border-gala-border px-2.5 py-1 text-xs text-gala-inkMuted hover:text-gala-ink"
-              @click="previewStamp = Date.now()"
-            >
-              <RefreshCw class="h-3 w-3" />
-              <span>刷新</span>
-            </button>
-          </div>
-          <div class="overflow-hidden rounded-xl border border-gala-border bg-gala-paper p-2">
-            <img
-              :src="`/api/v1/admin/template/preview?t=${previewStamp}`"
-              alt="电子票模板合成预览"
-              class="mx-auto max-h-[540px] w-auto rounded-lg shadow"
-            />
+          <div>
+            <h3 class="text-base font-bold text-gala-ink">需要微调票面里的文字内容、字号、间距或二维码排版？</h3>
+            <p class="mt-1 text-xs leading-relaxed text-gala-inkMuted">
+              当前模板版本 v{{ eventInfo.template_version }}。前往独立的「票面视觉设计」页面即可自由调整每一处文字、字号、行距、撕票虚线高度及底图，并实时查看高清预览。
+            </p>
           </div>
         </div>
-      </div>
+        <RouterLink
+          to="/admin/ticket-design"
+          class="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-gala-crimson px-5 text-xs font-semibold text-white hover:bg-gala-crimsonDark"
+        >
+          <span>打开票面视觉设计页</span>
+          <ArrowRight class="h-4 w-4" />
+        </RouterLink>
+      </section>
     </template>
   </div>
 </template>

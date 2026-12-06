@@ -13,6 +13,7 @@ import AdminLoginView from '@/views/admin/AdminLoginView.vue'
 import AdminLayout from '@/views/admin/AdminLayout.vue'
 import AdminDashboardView from '@/views/admin/AdminDashboardView.vue'
 import AdminEventConfigView from '@/views/admin/AdminEventConfigView.vue'
+import AdminTicketDesignView from '@/views/admin/AdminTicketDesignView.vue'
 import AdminImportsView from '@/views/admin/AdminImportsView.vue'
 import AdminMailView from '@/views/admin/AdminMailView.vue'
 import AdminTicketsView from '@/views/admin/AdminTicketsView.vue'
@@ -89,6 +90,11 @@ const router = createRouter({
           path: 'event',
           name: 'admin-event',
           component: AdminEventConfigView,
+        },
+        {
+          path: 'ticket-design',
+          name: 'admin-ticket-design',
+          component: AdminTicketDesignView,
         },
         {
           path: 'imports',

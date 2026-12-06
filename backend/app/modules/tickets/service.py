@@ -11,6 +11,7 @@ from app.core.redis_client import enforce_rate_limit
 from app.core.security import mask_name, mask_student_id
 from app.db.base import utcnow
 from app.db.models import EventConfig, Ticket, Transfer, User
+from app.modules.events.schemas import TemplatePreviewRenderRequest
 from app.modules.events.service import (
     ensure_event_config,
     format_iso_shanghai,
@@ -208,4 +209,18 @@ def get_admin_template_preview_bytes(db: Session) -> bytes:
         holder_name="张三",
         holder_student_id="20230001",
         ticket_no=sample_no,
+    )
+
+
+def render_admin_draft_preview_bytes(
+    db: Session,
+    req: TemplatePreviewRenderRequest,
+) -> bytes:
+    event = ensure_event_config(db)
+    return render_ticket_png_bytes(
+        event=event,
+        holder_name=req.sample_name.strip(),
+        holder_student_id=req.sample_student_id.strip(),
+        ticket_no=req.sample_ticket_no.strip(),
+        override_cfg=req.template_config,
     )

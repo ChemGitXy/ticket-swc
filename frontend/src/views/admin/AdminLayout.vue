@@ -6,6 +6,7 @@ import { triggerBrowserDownload } from '@/utils/format'
 import {
   LayoutDashboard,
   Settings2,
+  Palette,
   FileSpreadsheet,
   Mail,
   Users,
@@ -23,7 +24,8 @@ const toast = useToastStore()
 
 const navItems = [
   { to: '/admin/dashboard', label: '运行概览', icon: LayoutDashboard },
-  { to: '/admin/event', label: '晚会与票面配置', icon: Settings2 },
+  { to: '/admin/event', label: '晚会基础配置', icon: Settings2 },
+  { to: '/admin/ticket-design', label: '票面视觉设计', icon: Palette },
   { to: '/admin/imports', label: '名单导入与分票', icon: FileSpreadsheet },
   { to: '/admin/mail', label: '凭证邮件分发', icon: Mail },
   { to: '/admin/tickets', label: '票据与名单导出', icon: Ticket },

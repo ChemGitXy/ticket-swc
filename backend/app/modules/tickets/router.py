@@ -8,8 +8,13 @@ from sqlalchemy.orm import Session
 from app.core.response import ok
 from app.db.models import Admin, User
 from app.db.session import get_db
-from app.modules.auth.dependencies import get_current_admin, get_current_user
+from app.modules.auth.dependencies import (
+    get_current_admin,
+    get_current_admin_with_csrf,
+    get_current_user,
+)
 from app.modules.auth.service import get_client_ip
+from app.modules.events.schemas import TemplatePreviewRenderRequest
 from app.modules.tickets import service
 
 router = APIRouter()
@@ -67,6 +72,20 @@ def admin_preview_template(
     db: Session = Depends(get_db),
 ) -> Response:
     png_bytes = service.get_admin_template_preview_bytes(db)
+    return Response(
+        content=png_bytes,
+        media_type="image/png",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@admin_template_preview_router.post("/template/preview-render")
+def admin_render_draft_preview(
+    body: TemplatePreviewRenderRequest,
+    _admin: Admin = Depends(get_current_admin_with_csrf),
+    db: Session = Depends(get_db),
+) -> Response:
+    png_bytes = service.render_admin_draft_preview_bytes(db, body)
     return Response(
         content=png_bytes,
         media_type="image/png",

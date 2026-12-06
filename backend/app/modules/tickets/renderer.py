@@ -40,7 +40,7 @@ _BOLD_FONT_CANDIDATES = [
 ]
 
 
-@lru_cache(maxsize=64)
+@lru_cache(maxsize=128)
 def _load_font(size: int, *, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     candidates = _BOLD_FONT_CANDIDATES if bold else _REGULAR_FONT_CANDIDATES
     for path_str in candidates:
@@ -114,8 +114,9 @@ def render_ticket_png_bytes(
     holder_name: str,
     holder_student_id: str,
     ticket_no: str,
+    override_cfg: TemplateConfigSchema | None = None,
 ) -> bytes:
-    cfg = TemplateConfigSchema(**(event.template_config or {}))
+    cfg = override_cfg or TemplateConfigSchema(**(event.template_config or {}))
     cw, ch = cfg.canvas_width, cfg.canvas_height
     bg_path = resolve_background_file(event)
 
@@ -124,11 +125,11 @@ def render_ticket_png_bytes(
             canvas = bg_src.convert("RGB").resize((cw, ch), resample=Image.Resampling.LANCZOS)
         draw = ImageDraw.Draw(canvas)
     else:
-        # 海报+票根模式：保留横版主视觉完整无遮挡，下部构建高质感纸质入场券票根
-        canvas = Image.new("RGB", (cw, ch), "#FAF3E6")
+        # 海报+票根模式：保留横版主视觉完整无遮挡，下部构建可深度微调的纸质入场券票根
+        canvas = Image.new("RGB", (cw, ch), cfg.paper_bg_color)
         draw = ImageDraw.Draw(canvas)
 
-        poster_h = min(cfg.poster_height, ch - 360)
+        poster_h = min(cfg.poster_height, max(200, ch - 260))
         if bg_path is not None:
             with Image.open(bg_path) as poster_src:
                 poster_rgb = poster_src.convert("RGB")
@@ -153,118 +154,155 @@ def render_ticket_png_bytes(
         draw.rectangle([(0, poster_h), (cw, poster_h + 4)], fill="#C82814")
 
         # 票面外框装饰细线
-        margin = 28
-        draw.rounded_rectangle(
-            [(margin, poster_h + 26), (cw - margin, ch - margin)],
-            radius=22,
-            outline="#DEC398",
-            width=2,
-        )
+        margin = cfg.frame_margin
+        if cfg.show_outer_frame and cw - margin * 2 > 100 and ch - poster_h - margin > 80:
+            draw.rounded_rectangle(
+                [(margin, poster_h + 26), (cw - margin, ch - margin)],
+                radius=22,
+                outline=cfg.frame_color,
+                width=2,
+            )
 
         # 活动核心信息区
-        info_x = 76
-        cur_y = poster_h + 56
+        info_x = cfg.info_x
+        max_text_w = max(160, cw - info_x * 2)
+        cur_y = poster_h + cfg.info_y_offset
 
-        badge_font = _load_font(22, bold=True)
-        draw.rounded_rectangle(
-            [(info_x, cur_y), (info_x + 252, cur_y + 40)],
-            radius=8,
-            fill="#C82814",
-        )
-        draw.text((info_x + 18, cur_y + 7), "晚会电子入场券", font=badge_font, fill="#FFF8EE")
-        cur_y += 60
+        if cfg.show_badge and cfg.badge_text.strip():
+            badge_font = _load_font(cfg.badge_font_size, bold=True)
+            b_box = draw.textbbox((0, 0), cfg.badge_text.strip(), font=badge_font)
+            bw = (b_box[2] - b_box[0]) + 36
+            bh = (b_box[3] - b_box[1]) + 18
+            draw.rounded_rectangle(
+                [(info_x, cur_y), (info_x + bw, cur_y + bh)],
+                radius=8,
+                fill=cfg.badge_bg_color,
+            )
+            draw.text((info_x + 18, cur_y + 7), cfg.badge_text.strip(), font=badge_font, fill=cfg.badge_text_color)
+            cur_y += cfg.badge_bottom_gap
 
-        title_font = _load_font(40, bold=True)
-        cur_y = _draw_wrapped_text(
-            draw,
-            event.title,
-            x=info_x,
-            y=cur_y,
-            max_width=cw - info_x * 2,
-            font=title_font,
-            fill="#261714",
-            max_lines=2,
-            line_gap=10,
-        )
+        display_title = cfg.title_override.strip() or event.title
+        if display_title:
+            title_font = _load_font(cfg.title_font_size, bold=True)
+            cur_y = _draw_wrapped_text(
+                draw,
+                display_title,
+                x=info_x,
+                y=cur_y,
+                max_width=max_text_w,
+                font=title_font,
+                fill=cfg.title_color,
+                max_lines=2,
+                line_gap=cfg.title_line_gap,
+            )
 
-        theme_font = _load_font(28, bold=False)
-        draw.text((info_x, cur_y + 4), f"主题｜{event.theme}", font=theme_font, fill="#B53218")
-        cur_y += 52
+        if cfg.show_theme_line:
+            theme_text = (
+                cfg.theme_override.strip()
+                if cfg.theme_override.strip()
+                else f"{cfg.theme_prefix}{event.theme}"
+            )
+            theme_font = _load_font(cfg.theme_font_size, bold=False)
+            draw.text((info_x, cur_y + 4), theme_text, font=theme_font, fill=cfg.theme_color)
+            cur_y += cfg.theme_bottom_gap
 
-        meta_font = _load_font(25, bold=False)
-        starts_local = event.starts_at.astimezone(SHANGHAI_TZ).strftime("%Y年%m月%d日 %H:%M")
-        draw.text((info_x, cur_y), f"时间｜{starts_local}", font=meta_font, fill="#5C463C")
-        cur_y += 40
-        _draw_wrapped_text(
-            draw,
-            f"地点｜{event.venue}",
-            x=info_x,
-            y=cur_y,
-            max_width=cw - info_x * 2,
-            font=meta_font,
-            fill="#5C463C",
-            max_lines=2,
-            line_gap=6,
-        )
+        meta_font = _load_font(cfg.meta_font_size, bold=False)
+        if cfg.show_starts_at:
+            starts_local = event.starts_at.astimezone(SHANGHAI_TZ).strftime("%Y年%m月%d日 %H:%M")
+            starts_line = (
+                cfg.starts_override.strip()
+                if cfg.starts_override.strip()
+                else f"{cfg.starts_prefix}{starts_local}"
+            )
+            draw.text((info_x, cur_y), starts_line, font=meta_font, fill=cfg.meta_color)
+            cur_y += cfg.meta_line_gap
+
+        if cfg.show_venue:
+            venue_line = (
+                cfg.venue_override.strip()
+                if cfg.venue_override.strip()
+                else f"{cfg.venue_prefix}{event.venue}"
+            )
+            _draw_wrapped_text(
+                draw,
+                venue_line,
+                x=info_x,
+                y=cur_y,
+                max_width=max_text_w,
+                font=meta_font,
+                fill=cfg.meta_color,
+                max_lines=2,
+                line_gap=max(4, cfg.meta_line_gap // 5),
+            )
 
         # 撕票虚线与左右半圆齿孔
-        perf_y = max(poster_h + 378, min(cfg.qr_y - 44, ch - 600))
-        notch_r = 20
-        draw.ellipse(
-            [(margin - notch_r, perf_y - notch_r), (margin + notch_r, perf_y + notch_r)],
-            fill="#EADBC5",
-            outline="#DEC398",
-            width=2,
-        )
-        draw.ellipse(
-            [(cw - margin - notch_r, perf_y - notch_r), (cw - margin + notch_r, perf_y + notch_r)],
-            fill="#EADBC5",
-            outline="#DEC398",
-            width=2,
-        )
-        dash_x = margin + notch_r + 12
-        while dash_x < cw - margin - notch_r - 16:
-            draw.line([(dash_x, perf_y), (dash_x + 14, perf_y)], fill="#D5B88B", width=2)
-            dash_x += 26
+        if cfg.show_perforation:
+            perf_y = min(ch - 80, max(poster_h + 60, cfg.perforation_y))
+            notch_r = 20
+            if cfg.show_outer_frame:
+                draw.ellipse(
+                    [(margin - notch_r, perf_y - notch_r), (margin + notch_r, perf_y + notch_r)],
+                    fill="#EADBC5",
+                    outline=cfg.frame_color,
+                    width=2,
+                )
+                draw.ellipse(
+                    [(cw - margin - notch_r, perf_y - notch_r), (cw - margin + notch_r, perf_y + notch_r)],
+                    fill="#EADBC5",
+                    outline=cfg.frame_color,
+                    width=2,
+                )
+            dash_x = margin + notch_r + 12
+            while dash_x < cw - margin - notch_r - 16:
+                draw.line([(dash_x, perf_y), (dash_x + 14, perf_y)], fill=cfg.perforation_color, width=2)
+                dash_x += 26
 
-        # 票号上方小标签
-        label_font = _load_font(24, bold=True)
+    # 票号上方小标签（两种模式均支持显示）
+    if cfg.show_ticket_label and cfg.ticket_label_text.strip():
+        label_font = _load_font(cfg.ticket_label_font_size, bold=True)
         draw.text(
-            (cfg.ticket_no_x, max(perf_y + 24, cfg.ticket_no_y - 44)),
-            "票号 / 现场抽奖号码",
+            (cfg.ticket_no_x, max(16, cfg.ticket_no_y - cfg.ticket_label_offset_y)),
+            cfg.ticket_label_text.strip(),
             font=label_font,
-            fill="#8A6552",
+            fill=cfg.ticket_label_color,
         )
 
-    # 绘制票号（两种模式共用精确坐标）
+    # 绘制票号
     no_font = _load_font(cfg.ticket_no_font_size, bold=True)
     draw.text(
         (cfg.ticket_no_x, cfg.ticket_no_y),
-        f"NO.{ticket_no}",
+        f"{cfg.ticket_no_prefix}{ticket_no}",
         font=no_font,
         fill=cfg.ticket_no_color,
     )
 
-    # 绘制脱敏持票人信息与安全提示
+    # 绘制脱敏持票人信息与安全提示语
     if cfg.show_holder_info:
         holder_font = _load_font(cfg.holder_font_size, bold=False)
-        masked_holder = f"持票人：{mask_name(holder_name)}（{mask_student_id(holder_student_id)}）"
+        masked_holder = f"{cfg.holder_prefix}{mask_name(holder_name)}（{mask_student_id(holder_student_id)}）"
         draw.text(
             (cfg.holder_x, cfg.holder_y),
             masked_holder,
             font=holder_font,
             fill=cfg.holder_color,
         )
-        tip_font = _load_font(max(20, cfg.holder_font_size - 8), bold=False)
+
+    if cfg.show_security_tip and cfg.security_tip_text.strip():
+        tip_font = _load_font(cfg.security_tip_font_size, bold=False)
+        tip_y = (
+            cfg.holder_y + cfg.holder_font_size + cfg.security_tip_gap
+            if cfg.show_holder_info
+            else cfg.holder_y
+        )
         draw.text(
-            (cfg.holder_x, cfg.holder_y + cfg.holder_font_size + 18),
-            "凭此二维码核验入场 · 含个人信息请勿公开传播",
+            (cfg.holder_x, tip_y),
+            cfg.security_tip_text.strip(),
             font=tip_font,
-            fill="#8C7265",
+            fill=cfg.security_tip_color,
         )
 
     # 绘制白色衬底框与高清检票二维码
-    pad = 12
+    pad = cfg.qr_pad
     box_left = max(0, cfg.qr_x - pad)
     box_top = max(0, cfg.qr_y - pad)
     box_right = min(cw, cfg.qr_x + cfg.qr_size + pad)
@@ -281,16 +319,16 @@ def render_ticket_png_bytes(
     qr_img = _render_qr_image(qr_payload, cfg.qr_size)
     canvas.paste(qr_img, (cfg.qr_x, cfg.qr_y))
 
-    if cfg.qr_y + cfg.qr_size + 46 < ch:
-        qr_caption_font = _load_font(22, bold=False)
-        caption = "检票扫码区"
+    if cfg.show_qr_caption and cfg.qr_caption_text.strip() and cfg.qr_y + cfg.qr_size + 40 < ch:
+        qr_caption_font = _load_font(cfg.qr_caption_font_size, bold=False)
+        caption = cfg.qr_caption_text.strip()
         c_box = draw.textbbox((0, 0), caption, font=qr_caption_font)
         cap_x = cfg.qr_x + (cfg.qr_size - (c_box[2] - c_box[0])) // 2
         draw.text(
-            (cap_x, cfg.qr_y + cfg.qr_size + 18),
+            (cap_x, cfg.qr_y + cfg.qr_size + pad + 8),
             caption,
             font=qr_caption_font,
-            fill="#6E564C",
+            fill=cfg.qr_caption_color,
         )
 
     out = io.BytesIO()

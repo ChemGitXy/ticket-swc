@@ -35,18 +35,80 @@ export interface TemplateConfig {
   canvas_width: number
   canvas_height: number
   poster_height: number
+  paper_bg_color: string
+  show_outer_frame: boolean
+  frame_margin: number
+  frame_color: string
+
+  info_x: number
+  info_y_offset: number
+
+  show_badge: boolean
+  badge_text: string
+  badge_bg_color: string
+  badge_text_color: string
+  badge_font_size: number
+  badge_bottom_gap: number
+
+  title_override: string
+  title_font_size: number
+  title_color: string
+  title_line_gap: number
+
+  show_theme_line: boolean
+  theme_prefix: string
+  theme_override: string
+  theme_font_size: number
+  theme_color: string
+  theme_bottom_gap: number
+
+  show_starts_at: boolean
+  starts_prefix: string
+  starts_override: string
+  show_venue: boolean
+  venue_prefix: string
+  venue_override: string
+  meta_font_size: number
+  meta_color: string
+  meta_line_gap: number
+
+  show_perforation: boolean
+  perforation_y: number
+  perforation_color: string
+
+  show_ticket_label: boolean
+  ticket_label_text: string
+  ticket_label_font_size: number
+  ticket_label_color: string
+  ticket_label_offset_y: number
+
+  ticket_no_prefix: string
   ticket_no_x: number
   ticket_no_y: number
   ticket_no_font_size: number
   ticket_no_color: string
-  qr_x: number
-  qr_y: number
-  qr_size: number
+
   show_holder_info: boolean
+  holder_prefix: string
   holder_x: number
   holder_y: number
   holder_font_size: number
   holder_color: string
+
+  show_security_tip: boolean
+  security_tip_text: string
+  security_tip_font_size: number
+  security_tip_color: string
+  security_tip_gap: number
+
+  qr_x: number
+  qr_y: number
+  qr_size: number
+  qr_pad: number
+  show_qr_caption: boolean
+  qr_caption_text: string
+  qr_caption_font_size: number
+  qr_caption_color: string
 }
 
 export interface AdminEventInfo extends PublicEventInfo {
