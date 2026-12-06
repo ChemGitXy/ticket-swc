@@ -1,4 +1,7 @@
 ﻿$ErrorActionPreference = "Stop"
+[Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $env:PATH = "C:\Program Files\Docker\Docker\resources\bin;$env:PATH"
 Set-Location (Split-Path -Parent $PSScriptRoot)
 
