@@ -370,7 +370,9 @@ def resolve_invite(
 
     verified_session = _read_invite_verification(request, token_hash)
     viewer_match_state = "UNAUTHENTICATED"
-    if current_user is not None:
+    if not recipient_has_account and verified_session is not None:
+        viewer_match_state = "VERIFIED_NEW_EMAIL"
+    elif current_user is not None:
         if (
             current_user.student_id == transfer.target_student_id
             and current_user.name == transfer.target_name
@@ -378,8 +380,6 @@ def resolve_invite(
             viewer_match_state = "MATCHED_USER"
         else:
             viewer_match_state = "MISMATCHED_USER"
-    elif verified_session is not None and not recipient_has_account:
-        viewer_match_state = "VERIFIED_NEW_EMAIL"
 
     return {
         "transfer_id": str(transfer.id),

@@ -81,7 +81,9 @@ def test_new_user_accept_existing_user_multi_tickets_and_qr_refresh(app):
     )
     assert dup_tr.status_code == 409
 
-    # 2. 丙同学打开邀请链接：只读解析不改变状态
+    # 2. 丙同学打开邀请链接：只读解析不改变状态（同时覆盖同一浏览器残留原登录Cookie的场景）
+    c_same_browser = TestClient(app)
+    c_same_browser.cookies.update(c_jia.cookies)
     c_bing = TestClient(app)
     res_info = c_bing.post("/api/v1/invites/resolve", json={"token": token}).json()["data"]
     assert res_info["state"] == "PENDING"
@@ -91,8 +93,8 @@ def test_new_user_accept_existing_user_multi_tickets_and_qr_refresh(app):
     # 未验证邮箱直接接受会被 401 拦截
     assert c_bing.post("/api/v1/invites/accept", json={"token": token}).status_code == 401
 
-    # 发送邮箱验证码并校验
-    code_resp = c_bing.post(
+    # 发送邮箱验证码并校验（在带旧学生 Cookie 的同一浏览器中也能正常切换至 VERIFIED_NEW_EMAIL）
+    code_resp = c_same_browser.post(
         "/api/v1/invites/email-code",
         json={"token": token, "email": "bing@example.com"},
     )
@@ -103,14 +105,17 @@ def test_new_user_accept_existing_user_multi_tickets_and_qr_refresh(app):
     assert len(code_mails) == 1
     otp = re.search(r"验证码为：(\d{6})", code_mails[0]["text_body"]).group(1)
 
-    ver_resp = c_bing.post(
+    ver_resp = c_same_browser.post(
         "/api/v1/invites/verify-email",
         json={"token": token, "email": "bing@example.com", "code": otp},
     )
     assert ver_resp.status_code == 200
+    res_after_verify = c_same_browser.post("/api/v1/invites/resolve", json={"token": token}).json()["data"]
+    assert res_after_verify["viewer_match_state"] == "VERIFIED_NEW_EMAIL"
 
     # 确认接收：原子建立账号、变更归属、自动登录并发放长期凭证邮件
-    acc_resp = c_bing.post("/api/v1/invites/accept", json={"token": token})
+    acc_resp = c_same_browser.post("/api/v1/invites/accept", json={"token": token})
+    c_bing = c_same_browser
     assert acc_resp.status_code == 200
     acc_data = acc_resp.json()["data"]
     assert acc_data["created_new_account"] is True
