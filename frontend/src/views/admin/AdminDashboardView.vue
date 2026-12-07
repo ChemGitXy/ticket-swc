@@ -5,7 +5,7 @@ import { apiRequest, HttpApiError } from '@/api/client'
 import { useToastStore } from '@/stores/toast'
 import type { AdminEventInfo } from '@/types/api'
 import { formatShanghaiDateTime, triggerBrowserDownload } from '@/utils/format'
-import { Download, RefreshCw, ArrowRight, TicketPlus } from 'lucide-vue-next'
+import { Download, RefreshCw, ArrowRight } from 'lucide-vue-next'
 
 interface DashboardData {
   imported_users_count: number
@@ -94,26 +94,17 @@ onMounted(loadStats)
     <template v-else-if="stats">
       <!-- 票池容量与余票发放总览 -->
       <section class="rounded-xl border border-gala-border bg-[#FFFDF9] p-5 shadow-panel">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 class="text-base font-bold text-gala-ink">票池容量与发放进度</h3>
-            <p class="mt-0.5 text-xs text-gala-inkMuted">
-              当前号段：
-              <span class="font-mono font-semibold text-gala-ink">
-                {{ String(stats.event.ticket_min).padStart(stats.event.ticket_width, '0') }}
-                ~
-                {{ String(stats.event.ticket_max).padStart(stats.event.ticket_width, '0') }}
-              </span>
-              ，已发放占比 <span class="font-mono font-semibold text-gala-crimson">{{ poolIssuedPercent }}%</span>
-            </p>
-          </div>
-          <RouterLink
-            to="/admin/tickets"
-            class="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-gala-crimson/30 bg-[#FFF5F4] px-3.5 text-xs font-semibold text-gala-crimson hover:bg-gala-crimson hover:text-white transition"
-          >
-            <TicketPlus class="h-4 w-4" />
-            <span>手动分配余票</span>
-          </RouterLink>
+        <div>
+          <h3 class="text-base font-bold text-gala-ink">票池容量与发放进度</h3>
+          <p class="mt-0.5 text-xs text-gala-inkMuted">
+            当前号段：
+            <span class="font-mono font-semibold text-gala-ink">
+              {{ String(stats.event.ticket_min).padStart(stats.event.ticket_width, '0') }}
+              ~
+              {{ String(stats.event.ticket_max).padStart(stats.event.ticket_width, '0') }}
+            </span>
+            ，已发放占比 <span class="font-mono font-semibold text-gala-crimson">{{ poolIssuedPercent }}%</span>
+          </p>
         </div>
 
         <div class="mt-4 grid gap-3 sm:grid-cols-3">
