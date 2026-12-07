@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { apiRequest, HttpApiError } from '@/api/client'
 import { useToastStore } from '@/stores/toast'
 import { formatShanghaiDateTime } from '@/utils/format'
@@ -19,11 +19,12 @@ interface AuditEntry {
 const toast = useToastStore()
 const loading = ref(true)
 const page = ref(1)
-const pageSize = 25
+const pageSize = 10
 const actorType = ref('')
 const actionFilter = ref('')
 const items = ref<AuditEntry[]>([])
 const total = ref(0)
+const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
 
 async function loadLogs() {
   loading.value = true
@@ -98,12 +99,12 @@ onMounted(loadLogs)
         <table class="w-full border-collapse text-left text-xs">
           <thead>
             <tr class="border-b border-gala-border bg-gala-paper text-gala-inkMuted">
-              <th class="px-3 py-2.5">时间</th>
-              <th class="px-3 py-2.5">主体类型</th>
-              <th class="px-3 py-2.5">操作动作</th>
-              <th class="px-3 py-2.5">目标实体</th>
-              <th class="px-3 py-2.5">脱敏摘要元数据</th>
-              <th class="px-3 py-2.5">请求追踪ID</th>
+              <th class="whitespace-nowrap px-3 py-2.5">时间</th>
+              <th class="whitespace-nowrap px-3 py-2.5">主体类型</th>
+              <th class="whitespace-nowrap px-3 py-2.5">操作动作</th>
+              <th class="whitespace-nowrap px-3 py-2.5">目标实体</th>
+              <th class="whitespace-nowrap px-3 py-2.5">脱敏摘要元数据</th>
+              <th class="whitespace-nowrap px-3 py-2.5">请求追踪ID</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-gala-border/50">
@@ -114,15 +115,15 @@ onMounted(loadLogs)
               <td class="whitespace-nowrap px-3 py-2.5 font-mono text-gala-inkMuted">
                 {{ formatShanghaiDateTime(log.created_at) }}
               </td>
-              <td class="px-3 py-2.5 font-mono font-semibold">{{ log.actor_type }}</td>
-              <td class="px-3 py-2.5 font-mono text-gala-crimson font-semibold">{{ log.action }}</td>
-              <td class="px-3 py-2.5 font-mono text-gala-inkMuted">
+              <td class="whitespace-nowrap px-3 py-2.5 font-mono font-semibold">{{ log.actor_type }}</td>
+              <td class="whitespace-nowrap px-3 py-2.5 font-mono text-gala-crimson font-semibold">{{ log.action }}</td>
+              <td class="whitespace-nowrap px-3 py-2.5 font-mono text-gala-inkMuted">
                 {{ log.entity_type }}{{ log.entity_id ? `:${log.entity_id.slice(0, 8)}` : '' }}
               </td>
               <td class="max-w-md break-all px-3 py-2.5 font-mono text-[11px] text-gala-ink">
                 {{ JSON.stringify(log.metadata) }}
               </td>
-              <td class="px-3 py-2.5 font-mono text-[11px] text-gala-inkMuted">
+              <td class="whitespace-nowrap px-3 py-2.5 font-mono text-[11px] text-gala-inkMuted">
                 {{ log.request_id?.slice(0, 12) || '—' }}
               </td>
             </tr>
@@ -130,12 +131,14 @@ onMounted(loadLogs)
         </table>
       </div>
 
-      <div v-if="total > pageSize" class="flex items-center justify-between pt-2 text-xs">
-        <span class="text-gala-inkMuted">共 {{ total }} 条审计日志，当前第 {{ page }} 页</span>
+      <div v-if="total > 0" class="flex flex-wrap items-center justify-between gap-2 pt-2 text-xs">
+        <span class="text-gala-inkMuted">
+          共 {{ total }} 条审计日志，每页 {{ pageSize }} 条，当前第 {{ page }} / {{ totalPages }} 页
+        </span>
         <div class="flex gap-2">
           <button
             type="button"
-            :disabled="page <= 1"
+            :disabled="page <= 1 || loading"
             class="rounded border border-gala-border px-3 py-1.5 disabled:opacity-40"
             @click="page--; loadLogs()"
           >
@@ -143,7 +146,7 @@ onMounted(loadLogs)
           </button>
           <button
             type="button"
-            :disabled="page * pageSize >= total"
+            :disabled="page >= totalPages || loading"
             class="rounded border border-gala-border px-3 py-1.5 disabled:opacity-40"
             @click="page++; loadLogs()"
           >
