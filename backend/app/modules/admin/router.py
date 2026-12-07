@@ -10,9 +10,11 @@ from app.db.models import Admin
 from app.db.session import get_db
 from app.modules.admin import service
 from app.modules.admin.schemas import (
+    BatchCheckinRequest,
     ManualIssueTicketsRequest,
     ResetCredentialRequest,
     RevokeTicketRequest,
+    UndoCheckinRequest,
 )
 from app.modules.auth.dependencies import get_current_admin, get_current_admin_with_csrf
 
@@ -64,6 +66,9 @@ def admin_list_tickets(
     status: str | None = Query(default=None),
     keyword: str | None = Query(default=None),
     transferred_only: bool = Query(default=False),
+    checked_in: bool | None = Query(default=None),
+    checkin_source: str | None = Query(default=None),
+    valid_only: bool = Query(default=False),
     _admin: Admin = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ) -> dict:
@@ -75,6 +80,24 @@ def admin_list_tickets(
             status=status,
             keyword=keyword,
             transferred_only=transferred_only,
+            checked_in=checked_in,
+            checkin_source=checkin_source,
+            valid_only=valid_only,
+        )
+    )
+
+
+@router.post("/tickets/batch-checkin")
+def admin_batch_checkin(
+    body: BatchCheckinRequest,
+    admin: Admin = Depends(get_current_admin_with_csrf),
+    db: Session = Depends(get_db),
+) -> dict:
+    return ok(
+        service.batch_admin_checkin(
+            db,
+            admin=admin,
+            ticket_ids=body.ticket_ids,
         )
     )
 
@@ -117,6 +140,24 @@ def admin_revoke_ticket(
     )
 
 
+@router.post("/tickets/{ticket_id}/undo-checkin")
+def admin_undo_ticket_checkin(
+    ticket_id: uuid.UUID,
+    body: UndoCheckinRequest,
+    admin: Admin = Depends(get_current_admin_with_csrf),
+    db: Session = Depends(get_db),
+) -> dict:
+    return ok(
+        service.undo_ticket_checkin(
+            db,
+            admin=admin,
+            ticket_id=ticket_id,
+            reason=body.reason,
+            confirm=body.confirm,
+        )
+    )
+
+
 @router.get("/transfers")
 def admin_list_transfers(
     page: int = Query(default=1, ge=1),
@@ -139,10 +180,17 @@ def admin_list_transfers(
 
 @router.get("/export/tickets")
 def admin_export_tickets(
+    checked_in_only: bool = Query(default=False),
+    include_checkin: bool = Query(default=False),
     admin: Admin = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ) -> Response:
-    xlsx_bytes, _filename, headers = service.export_valid_tickets_excel(db, admin=admin)
+    xlsx_bytes, _filename, headers = service.export_valid_tickets_excel(
+        db,
+        admin=admin,
+        checked_in_only=checked_in_only,
+        include_checkin=include_checkin,
+    )
     return Response(
         content=xlsx_bytes,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

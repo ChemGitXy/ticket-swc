@@ -25,6 +25,8 @@ const basicForm = reactive({
   ticket_min: 1,
   ticket_max: 1500,
   ticket_width: 4,
+  checkin_enabled: false,
+  checkin_passcode: '',
   reason: '',
 })
 
@@ -41,6 +43,8 @@ function populateForms(data: AdminEventInfo) {
   basicForm.ticket_min = data.ticket_min
   basicForm.ticket_max = data.ticket_max
   basicForm.ticket_width = data.ticket_width
+  basicForm.checkin_enabled = Boolean(data.checkin_enabled)
+  basicForm.checkin_passcode = ''
   basicForm.reason = ''
   previewStamp.value = Date.now()
 }
@@ -69,6 +73,8 @@ async function handleSaveBasic() {
       starts_at: fromDatetimeLocalToIso(basicForm.starts_at_local),
       transfer_deadline: fromDatetimeLocalToIso(basicForm.transfer_deadline_local),
       qr_display_mode: basicForm.qr_display_mode,
+      checkin_enabled: basicForm.checkin_enabled,
+      checkin_passcode: basicForm.checkin_passcode.trim() || undefined,
       reason: basicForm.reason || undefined,
     }
     if (!eventInfo.value?.range_locked) {
@@ -233,6 +239,40 @@ onMounted(loadEvent)
               rows="3"
               class="mt-1 block w-full rounded-lg border border-gala-border bg-white p-3 text-sm"
             />
+          </div>
+        </div>
+
+        <!-- 现场在线检票开关与志愿者检票口令 -->
+        <div class="rounded-xl border border-gala-border/80 bg-gala-paper/50 p-4 space-y-3">
+          <div>
+            <h4 class="text-sm font-bold text-gala-ink">现场在线检票开关与志愿者检票口令</h4>
+            <p class="mt-0.5 text-xs text-gala-inkMuted">
+              开启并设置口令后，现场志愿者可访问独立检票台（/checkin）输入口令和入口名扫码检票；重置口令或关闭开关会立即让旧口令失效。
+            </p>
+          </div>
+
+          <div class="grid gap-4 sm:grid-cols-2">
+            <label class="flex items-center gap-2.5 rounded-lg border border-gala-border bg-white px-3.5 py-2.5 text-xs font-semibold text-gala-ink">
+              <input
+                v-model="basicForm.checkin_enabled"
+                type="checkbox"
+                class="h-4 w-4 rounded text-gala-crimson"
+              />
+              <span>开启现场在线检票（允许扫码核验入场）</span>
+            </label>
+            <div>
+              <input
+                v-model="basicForm.checkin_passcode"
+                type="text"
+                maxlength="64"
+                :placeholder="
+                  eventInfo.checkin_passcode_configured
+                    ? '已设置口令；留空保持不变，填写 4 位以上新口令即覆盖重置'
+                    : '请设置 4 位以上志愿者检票口令（如 SwcCheckin2027）'
+                "
+                class="block min-h-[40px] w-full rounded-lg border border-gala-border bg-white px-3 font-mono text-xs"
+              />
+            </div>
           </div>
         </div>
 

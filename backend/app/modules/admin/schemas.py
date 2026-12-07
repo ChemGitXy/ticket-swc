@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import uuid
+
 from pydantic import BaseModel, EmailStr, Field
 
 
@@ -12,6 +14,15 @@ class ResetCredentialRequest(BaseModel):
 class RevokeTicketRequest(BaseModel):
     reason: str = Field(..., min_length=2, max_length=255)
     confirm: bool = Field(...)
+
+
+class UndoCheckinRequest(BaseModel):
+    reason: str = Field(..., min_length=2, max_length=255)
+    confirm: bool = Field(...)
+
+
+class BatchCheckinRequest(BaseModel):
+    ticket_ids: list[uuid.UUID] = Field(..., min_length=1, max_length=100)
 
 
 class ManualIssueTicketsRequest(BaseModel):

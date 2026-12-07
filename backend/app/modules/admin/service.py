@@ -61,6 +61,18 @@ def _build_pool_summary(db: Session, event: EventConfig) -> dict[str, Any]:
         ).scalar_one()
         or 0
     )
+    checked_in_tickets_count = int(
+        db.execute(
+            select(func.count())
+            .select_from(Ticket)
+            .where(
+                Ticket.event_id == event.id,
+                Ticket.status.in_(["ACTIVE", "PENDING_TRANSFER"]),
+                Ticket.checked_in.is_(True),
+            )
+        ).scalar_one()
+        or 0
+    )
     return {
         "ticket_min": event.ticket_min,
         "ticket_max": event.ticket_max,
@@ -70,6 +82,7 @@ def _build_pool_summary(db: Session, event: EventConfig) -> dict[str, Any]:
         "available_ticket_count": max(0, total_capacity - issued_ticket_count),
         "valid_tickets_count": valid_tickets_count,
         "revoked_tickets_count": revoked_tickets_count,
+        "checked_in_tickets_count": checked_in_tickets_count,
     }
 
 
@@ -114,6 +127,18 @@ def get_dashboard_stats(db: Session) -> dict[str, Any]:
         ).scalar_one()
         or 0
     )
+    checked_in_tickets_count = int(
+        db.execute(
+            select(func.count())
+            .select_from(Ticket)
+            .where(
+                Ticket.event_id == event.id,
+                Ticket.status.in_(["ACTIVE", "PENDING_TRANSFER"]),
+                Ticket.checked_in.is_(True),
+            )
+        ).scalar_one()
+        or 0
+    )
     pending_transfers_count = int(
         db.execute(
             select(func.count())
@@ -150,6 +175,8 @@ def get_dashboard_stats(db: Session) -> dict[str, Any]:
         "total_users_count": total_users_count,
         "valid_tickets_count": valid_tickets_count,
         "revoked_tickets_count": revoked_tickets_count,
+        "checked_in_tickets_count": checked_in_tickets_count,
+        "unchecked_valid_tickets_count": max(0, valid_tickets_count - checked_in_tickets_count),
         "pending_transfers_count": pending_transfers_count,
         "completed_transfers_count": completed_transfers_count,
         "mail_completion_rate": mail_completion_rate,
@@ -291,6 +318,9 @@ def list_admin_tickets(
     status: str | None = None,
     keyword: str | None = None,
     transferred_only: bool = False,
+    checked_in: bool | None = None,
+    checkin_source: str | None = None,
+    valid_only: bool = False,
 ) -> dict[str, Any]:
     event = ensure_event_config(db)
     settle_expired_transfers_for_event(db, event)
@@ -313,10 +343,16 @@ def list_admin_tickets(
     )
 
     filters = []
+    if valid_only:
+        filters.append(Ticket.status.in_(["ACTIVE", "PENDING_TRANSFER"]))
     if status and status.strip():
         filters.append(Ticket.status == status.strip().upper())
     if transferred_only:
         filters.append(Ticket.owner_id != Ticket.initial_owner_id)
+    if checked_in is not None:
+        filters.append(Ticket.checked_in.is_(checked_in))
+    if checkin_source and checkin_source.strip():
+        filters.append(Ticket.checkin_source == checkin_source.strip().upper())
     if keyword and keyword.strip():
         kw = f"%{keyword.strip()}%"
         filters.append(
@@ -345,6 +381,10 @@ def list_admin_tickets(
             "id": str(t.id),
             "ticket_no": t.ticket_no,
             "status": t.status,
+            "checked_in": t.checked_in,
+            "checked_in_at": format_iso_shanghai(t.checked_in_at),
+            "checked_in_by": t.checked_in_by,
+            "checkin_source": t.checkin_source,
             "revision": t.revision,
             "is_transferred": t.owner_id != t.initial_owner_id,
             "owner": {
@@ -574,6 +614,145 @@ def revoke_ticket(
     }
 
 
+def undo_ticket_checkin(
+    db: Session,
+    *,
+    admin: Admin,
+    ticket_id: uuid.UUID,
+    reason: str,
+    confirm: bool,
+) -> dict[str, Any]:
+    if not confirm:
+        raise bad_input("请勾选确认后再执行撤销检票")
+    clean_reason = reason.strip()
+    if len(clean_reason) < 2:
+        raise bad_input("请填写撤销检票的具体原因")
+
+    ticket = db.execute(
+        select(Ticket)
+        .where(Ticket.id == ticket_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if ticket is None:
+        raise not_found("未找到该电子票")
+    if not ticket.checked_in:
+        raise conflict("该电子票尚未检票，无需撤销", code="NOT_CHECKED_IN")
+
+    prev_checked_in_at = format_iso_shanghai(ticket.checked_in_at)
+    prev_checked_in_by = ticket.checked_in_by
+
+    ticket.checked_in = False
+    ticket.checked_in_at = None
+    ticket.checked_in_by = None
+    ticket.checkin_source = None
+    ticket.checkin_request_id = None
+
+    record_audit(
+        db,
+        actor_type="ADMIN",
+        actor_id=str(admin.id),
+        action="TICKET_CHECKIN_UNDONE",
+        entity_type="ticket",
+        entity_id=str(ticket.id),
+        metadata={
+            "ticket_no": ticket.ticket_no,
+            "prev_checked_in_at": prev_checked_in_at,
+            "prev_checked_in_by": prev_checked_in_by,
+            "reason": clean_reason,
+        },
+    )
+    db.commit()
+    return {
+        "ticket_id": str(ticket.id),
+        "ticket_no": ticket.ticket_no,
+        "checked_in": False,
+    }
+
+
+def batch_admin_checkin(
+    db: Session,
+    *,
+    admin: Admin,
+    ticket_ids: list[uuid.UUID],
+) -> dict[str, Any]:
+    """管理员在后台按勾选列表单选/多选一键检票（标记来源为 ADMIN）。"""
+    unique_ids = sorted(set(ticket_ids))
+    if not unique_ids:
+        raise bad_input("请至少选择一张电子票")
+
+    event = ensure_event_config(db)
+    settle_expired_transfers_for_event(db, event)
+
+    tickets = list(
+        db.execute(
+            select(Ticket)
+            .where(Ticket.event_id == event.id, Ticket.id.in_(unique_ids))
+            .order_by(Ticket.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        .scalars()
+        .all()
+    )
+
+    now = utcnow()
+    operator_label = f"管理员({admin.username})"
+    checked_nos: list[str] = []
+    skipped_count = 0
+
+    for tk in tickets:
+        if tk.status == "REVOKED" or tk.checked_in:
+            skipped_count += 1
+            continue
+        if tk.status == "PENDING_TRANSFER":
+            pending_tr = db.execute(
+                select(Transfer)
+                .where(Transfer.ticket_id == tk.id, Transfer.state == "PENDING")
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            ).scalar_one_or_none()
+            if pending_tr is not None:
+                pending_tr.state = "CANCELLED"
+                pending_tr.finished_at = now
+                pending_tr.reason = "管理员现场一键检票，自动取消未完成转票"
+            tk.status = "ACTIVE"
+
+        tk.checked_in = True
+        tk.checked_in_at = now
+        tk.checked_in_by = operator_label
+        tk.checkin_source = "ADMIN"
+        tk.checkin_request_id = None
+        checked_nos.append(tk.ticket_no)
+
+    skipped_count += max(0, len(unique_ids) - len(tickets))
+
+    if checked_nos:
+        db.flush()
+        record_audit(
+            db,
+            actor_type="ADMIN",
+            actor_id=str(admin.id),
+            action="ADMIN_BATCH_CHECKIN",
+            entity_type="event_config",
+            entity_id=str(event.id),
+            metadata={
+                "checked_in_count": len(checked_nos),
+                "skipped_count": skipped_count,
+                "ticket_nos": sorted(checked_nos)[:50],
+                "checked_in_by": operator_label,
+            },
+        )
+        db.commit()
+
+    return {
+        "checked_in_count": len(checked_nos),
+        "skipped_count": skipped_count,
+        "ticket_nos": sorted(checked_nos),
+        "pool_summary": _build_pool_summary(db, event),
+    }
+
+
 def list_admin_transfers(
     db: Session,
     *,
@@ -667,6 +846,8 @@ def export_valid_tickets_excel(
     db: Session,
     *,
     admin: Admin,
+    checked_in_only: bool = False,
+    include_checkin: bool = False,
 ) -> tuple[bytes, str, dict[str, str]]:
     """导出有效持票名单：截止前标记临时快照，截止后在一致性事务内结清未决转让并导出最终名单。"""
     event = ensure_event_config(db, for_update=True)
@@ -716,32 +897,66 @@ def export_valid_tickets_excel(
         if expired_list:
             db.flush()
 
-    valid_rows = db.execute(
-        select(User.name, User.student_id, Ticket.ticket_no)
+    show_checkin_cols = checked_in_only or include_checkin
+    valid_stmt = (
+        select(
+            User.name,
+            User.student_id,
+            Ticket.ticket_no,
+            Ticket.checked_in,
+            Ticket.checked_in_at,
+            Ticket.checked_in_by,
+            Ticket.checkin_source,
+        )
         .join(Ticket, Ticket.owner_id == User.id)
         .where(
             Ticket.event_id == event.id,
             Ticket.status.in_(["ACTIVE", "PENDING_TRANSFER"]),
         )
-        .order_by(Ticket.ticket_no.asc())
-    ).all()
+    )
+    if checked_in_only:
+        valid_stmt = valid_stmt.where(Ticket.checked_in.is_(True))
+    valid_rows = db.execute(valid_stmt.order_by(Ticket.ticket_no.asc())).all()
 
     wb = Workbook()
     ws_data = wb.active
     assert ws_data is not None
-    ws_data.title = "有效持票名单"
+    ws_data.title = "已到场检票名单" if checked_in_only else "有效持票名单"
 
     header_font = Font(bold=True, color="FFFFFF")
     header_fill = PatternFill(fill_type="solid", start_color="C82814", end_color="C82814")
-    for col_idx, title in enumerate(["姓名", "学号", "票号"], start=1):
+    headers = (
+        ["姓名", "学号", "票号", "检票状态", "检票时间", "检票员"]
+        if show_checkin_cols
+        else ["姓名", "学号", "票号"]
+    )
+    for col_idx, title in enumerate(headers, start=1):
         cell = ws_data.cell(row=1, column=col_idx, value=title)
         cell.font = header_font
         cell.fill = header_fill
         cell.alignment = Alignment(horizontal="center", vertical="center")
         cell.number_format = "@"
 
-    for row_idx, (u_name, u_sid, t_no) in enumerate(valid_rows, start=2):
-        for col_idx, raw_val in enumerate((u_name, u_sid, t_no), start=1):
+    for row_idx, (u_name, u_sid, t_no, t_chk, t_chk_at, t_chk_by, t_chk_src) in enumerate(
+        valid_rows, start=2
+    ):
+        chk_time_str = (
+            t_chk_at.astimezone(SHANGHAI_TZ).strftime("%Y-%m-%d %H:%M:%S")
+            if t_chk_at
+            else ""
+        )
+        if not t_chk:
+            chk_label = "未检票"
+        elif t_chk_src == "ADMIN":
+            chk_label = "管理员检票"
+        else:
+            chk_label = "检票台检票"
+        row_vals = (
+            (u_name, u_sid, t_no, chk_label, chk_time_str, t_chk_by or "")
+            if show_checkin_cols
+            else (u_name, u_sid, t_no)
+        )
+        for col_idx, raw_val in enumerate(row_vals, start=1):
             c = ws_data.cell(row=row_idx, column=col_idx)
             c.value = _safe_excel_text(raw_val)
             c.data_type = "s"
@@ -750,6 +965,10 @@ def export_valid_tickets_excel(
     ws_data.column_dimensions["A"].width = 20
     ws_data.column_dimensions["B"].width = 22
     ws_data.column_dimensions["C"].width = 16
+    if show_checkin_cols:
+        ws_data.column_dimensions["D"].width = 14
+        ws_data.column_dimensions["E"].width = 22
+        ws_data.column_dimensions["F"].width = 20
 
     # 第二工作表记录醒目的版本标记、导出时间与有效票数量，保持第一工作表严格三列供检票/抽奖系统直接读取
     ws_meta = wb.create_sheet(title="导出说明与版本标识")
@@ -785,11 +1004,12 @@ def export_valid_tickets_excel(
     wb.save(buf)
 
     ts_compact = now.astimezone(SHANGHAI_TZ).strftime("%Y%m%d_%H%M%S")
-    cn_filename = (
-        f"最终有效持票名单_{len(valid_rows)}张_{ts_compact}.xlsx"
-        if is_final
-        else f"临时快照_转票未截止_{len(valid_rows)}张_{ts_compact}.xlsx"
-    )
+    if checked_in_only:
+        cn_filename = f"已到场检票名单_{len(valid_rows)}张_{ts_compact}.xlsx"
+    elif is_final:
+        cn_filename = f"最终有效持票名单_{len(valid_rows)}张_{ts_compact}.xlsx"
+    else:
+        cn_filename = f"临时快照_转票未截止_{len(valid_rows)}张_{ts_compact}.xlsx"
 
     record_audit(
         db,

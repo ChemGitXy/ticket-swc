@@ -123,7 +123,23 @@ onMounted(fetchDetail)
             NO.{{ detail.ticket_no }}
           </p>
         </div>
-        <StatusBadge kind="ticket" :value="detail.status" />
+        <StatusBadge
+          kind="ticket"
+          :value="detail.status !== 'REVOKED' && detail.checked_in ? 'CHECKED_IN' : detail.status"
+        />
+      </div>
+
+      <!-- 已完成检票入场提示 -->
+      <div
+        v-if="detail.checked_in"
+        class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-900"
+      >
+        <p class="font-semibold">
+          该电子票已完成检票入场{{ detail.checked_in_at ? `（入场时间：${formatShanghaiDateTime(detail.checked_in_at)}）` : '' }}
+        </p>
+        <p class="mt-0.5 text-emerald-800">
+          已检票的电子票不可重复入场或再次转让，您的票号 NO.{{ detail.ticket_no }} 仍有效参与晚会现场抽奖。
+        </p>
       </div>
 
       <!-- 转票期间二维码暂未开放提示卡 -->
@@ -250,7 +266,13 @@ onMounted(fetchDetail)
           disabled
           class="inline-flex min-h-[46px] cursor-not-allowed items-center justify-center rounded-xl border border-gala-border bg-stone-100 px-4 text-xs font-medium text-stone-500"
         >
-          {{ detail.status === 'PENDING_TRANSFER' ? '待接收确认中' : '转票已截止' }}
+          {{
+            detail.checked_in
+              ? '已完成检票'
+              : detail.status === 'PENDING_TRANSFER'
+                ? '待接收确认中'
+                : '转票已截止'
+          }}
         </button>
       </div>
     </div>

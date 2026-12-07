@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from app.core.audit import record_audit
 from app.core.config import get_settings
 from app.core.exceptions import bad_input, conflict
+from app.core.security import hash_secret
 from app.db.base import utcnow
 from app.db.models import Admin, EventConfig
 from app.modules.events import repository
@@ -172,6 +173,8 @@ def serialize_admin_event(db: Session, event: EventConfig) -> dict[str, Any]:
         "issued_ticket_count": issued_count,
         "available_ticket_count": max(0, total_capacity - issued_count),
         "range_locked": issued_count > 0,
+        "checkin_enabled": event.checkin_enabled,
+        "checkin_passcode_configured": bool(event.checkin_passcode_hash),
         "template_config": TemplateConfigSchema(**(event.template_config or {})).model_dump(),
         "template_version": event.template_version,
     }
@@ -243,8 +246,35 @@ def update_event_config(
             event.template_config = tpl_dict
             visual_changed = True
 
+    checkin_changed = False
+    passcode_updated = False
+    if req.checkin_enabled is not None and event.checkin_enabled != req.checkin_enabled:
+        event.checkin_enabled = req.checkin_enabled
+        checkin_changed = True
+    if req.checkin_passcode is not None:
+        clean_passcode = req.checkin_passcode.strip()
+        if len(clean_passcode) < 4:
+            raise bad_input("现场检票口令长度至少需要 4 位")
+        event.checkin_passcode_hash = hash_secret(clean_passcode)
+        checkin_changed = True
+        passcode_updated = True
+
     if visual_changed:
         event.template_version += 1
+
+    if checkin_changed:
+        record_audit(
+            db,
+            actor_type="ADMIN",
+            actor_id=str(admin.id),
+            action="CHECKIN_CONFIG_UPDATED",
+            entity_type="event_config",
+            entity_id=str(event.id),
+            metadata={
+                "checkin_enabled": event.checkin_enabled,
+                "passcode_updated": passcode_updated,
+            },
+        )
 
     if deadline_changed:
         record_audit(

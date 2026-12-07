@@ -124,6 +124,8 @@ export interface AdminEventInfo extends PublicEventInfo {
   issued_ticket_count: number
   available_ticket_count: number
   range_locked: boolean
+  checkin_enabled?: boolean
+  checkin_passcode_configured?: boolean
   template_config: TemplateConfig
   template_version: number
 }
@@ -156,6 +158,8 @@ export interface TicketListItem {
   id: string
   ticket_no: string
   status: 'ACTIVE' | 'PENDING_TRANSFER' | 'REVOKED'
+  checked_in?: boolean
+  checked_in_at?: string | null
   revision: number
   can_transfer: boolean
   revoke_reason: string | null

@@ -116,6 +116,7 @@ def render_ticket_png_bytes(
     ticket_no: str,
     override_cfg: TemplateConfigSchema | None = None,
     show_qr_code: bool = True,
+    checked_in: bool = False,
 ) -> bytes:
     cfg = override_cfg or TemplateConfigSchema(**(event.template_config or {}))
     cw, ch = cfg.canvas_width, cfg.canvas_height
@@ -170,16 +171,19 @@ def render_ticket_png_bytes(
         cur_y = poster_h + cfg.info_y_offset
 
         if cfg.show_badge and cfg.badge_text.strip():
+            badge_label = "已完成检票" if checked_in else cfg.badge_text.strip()
+            badge_bg = "#047857" if checked_in else cfg.badge_bg_color
+            badge_fg = "#FFFFFF" if checked_in else cfg.badge_text_color
             badge_font = _load_font(cfg.badge_font_size, bold=True)
-            b_box = draw.textbbox((0, 0), cfg.badge_text.strip(), font=badge_font)
+            b_box = draw.textbbox((0, 0), badge_label, font=badge_font)
             bw = (b_box[2] - b_box[0]) + 36
             bh = (b_box[3] - b_box[1]) + 18
             draw.rounded_rectangle(
                 [(info_x, cur_y), (info_x + bw, cur_y + bh)],
                 radius=8,
-                fill=cfg.badge_bg_color,
+                fill=badge_bg,
             )
-            draw.text((info_x + 18, cur_y + 7), cfg.badge_text.strip(), font=badge_font, fill=cfg.badge_text_color)
+            draw.text((info_x + 18, cur_y + 7), badge_label, font=badge_font, fill=badge_fg)
             cur_y += cfg.badge_bottom_gap
 
         display_title = cfg.title_override.strip() or event.title
@@ -367,14 +371,16 @@ def render_ticket_png_bytes(
         caption_default = "转票截止后开放检票码"
 
     if cfg.show_qr_caption and caption_default and cfg.qr_y + cfg.qr_size + 40 < ch:
-        qr_caption_font = _load_font(cfg.qr_caption_font_size, bold=False)
-        c_box = draw.textbbox((0, 0), caption_default, font=qr_caption_font)
+        final_caption = "已完成检票 · 保留抽奖票号" if checked_in else caption_default
+        final_caption_color = "#047857" if checked_in else cfg.qr_caption_color
+        qr_caption_font = _load_font(cfg.qr_caption_font_size, bold=checked_in)
+        c_box = draw.textbbox((0, 0), final_caption, font=qr_caption_font)
         cap_x = cfg.qr_x + (cfg.qr_size - (c_box[2] - c_box[0])) // 2
         draw.text(
             (cap_x, cfg.qr_y + cfg.qr_size + pad + 8),
-            caption_default,
+            final_caption,
             font=qr_caption_font,
-            fill=cfg.qr_caption_color,
+            fill=final_caption_color,
         )
 
     out = io.BytesIO()
@@ -392,7 +398,8 @@ def get_or_render_ticket_png(
     """按票据ID、revision、模板版本、二维码开放状态及当前持票人计算私有缓存键，无明文个人信息落盘文件名。"""
     settings = get_settings()
     qr_flag = 1 if show_qr_code else 0
-    raw_key = f"{ticket.id}:rev={ticket.revision}:tpl={event.template_version}:owner={owner.id}:qr={qr_flag}"
+    chk_flag = 1 if ticket.checked_in else 0
+    raw_key = f"{ticket.id}:rev={ticket.revision}:tpl={event.template_version}:owner={owner.id}:qr={qr_flag}:chk={chk_flag}"
     digest = hmac.new(
         settings.session_secret.encode("utf-8"),
         raw_key.encode("utf-8"),
@@ -412,6 +419,7 @@ def get_or_render_ticket_png(
         holder_student_id=owner.student_id,
         ticket_no=ticket.ticket_no,
         show_qr_code=show_qr_code,
+        checked_in=bool(ticket.checked_in),
     )
     cache_file.write_bytes(png_bytes)
     return png_bytes

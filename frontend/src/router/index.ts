@@ -8,6 +8,7 @@ import TicketDetailView from '@/views/TicketDetailView.vue'
 import TransferCreateView from '@/views/TransferCreateView.vue'
 import InviteAcceptView from '@/views/InviteAcceptView.vue'
 import TransferHistoryView from '@/views/TransferHistoryView.vue'
+import CheckinView from '@/views/CheckinView.vue'
 
 import AdminLoginView from '@/views/admin/AdminLoginView.vue'
 import AdminLayout from '@/views/admin/AdminLayout.vue'
@@ -17,6 +18,7 @@ import AdminTicketDesignView from '@/views/admin/AdminTicketDesignView.vue'
 import AdminImportsView from '@/views/admin/AdminImportsView.vue'
 import AdminMailView from '@/views/admin/AdminMailView.vue'
 import AdminTicketsView from '@/views/admin/AdminTicketsView.vue'
+import AdminCheckinView from '@/views/admin/AdminCheckinView.vue'
 import AdminUsersView from '@/views/admin/AdminUsersView.vue'
 import AdminTransfersView from '@/views/admin/AdminTransfersView.vue'
 import AdminAuditView from '@/views/admin/AdminAuditView.vue'
@@ -67,6 +69,11 @@ const router = createRouter({
       component: InviteAcceptView,
     },
     {
+      path: '/checkin',
+      name: 'online-checkin',
+      component: CheckinView,
+    },
+    {
       path: '/admin/login',
       name: 'admin-login',
       component: AdminLoginView,
@@ -110,6 +117,11 @@ const router = createRouter({
           path: 'tickets',
           name: 'admin-tickets',
           component: AdminTicketsView,
+        },
+        {
+          path: 'checkin',
+          name: 'admin-checkin',
+          component: AdminCheckinView,
         },
         {
           path: 'users',

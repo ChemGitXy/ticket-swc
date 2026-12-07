@@ -13,6 +13,7 @@ import {
   Ticket,
   ArrowLeftRight,
   ScrollText,
+  ClipboardCheck,
   LogOut,
   Download,
 } from 'lucide-vue-next'
@@ -29,6 +30,7 @@ const navItems = [
   { to: '/admin/imports', label: '名单导入与分票', icon: FileSpreadsheet },
   { to: '/admin/mail', label: '凭证邮件分发', icon: Mail },
   { to: '/admin/tickets', label: '票据与名单导出', icon: Ticket },
+  { to: '/admin/checkin', label: '检票名单管理', icon: ClipboardCheck },
   { to: '/admin/users', label: '学生与凭证重置', icon: Users },
   { to: '/admin/transfers', label: '转票记录查询', icon: ArrowLeftRight },
   { to: '/admin/audit', label: '安全审计日志', icon: ScrollText },

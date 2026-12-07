@@ -15,6 +15,9 @@ const label = computed(() => {
 
 const badgeClass = computed(() => {
   const v = props.value
+  if (v === 'CHECKED_IN') {
+    return 'bg-emerald-600 text-white border-emerald-600 font-semibold'
+  }
   if (v === 'ACTIVE' || v === 'ACCEPTED' || v === 'SENT') {
     return 'bg-emerald-50 text-emerald-800 border-emerald-200'
   }

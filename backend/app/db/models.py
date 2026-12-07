@@ -71,6 +71,8 @@ class EventConfig(TimestampUUIDMixin, Base):
     background_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
     template_config: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     template_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    checkin_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    checkin_passcode_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
 
 class ImportBatch(TimestampUUIDMixin, Base):
@@ -147,6 +149,13 @@ class Ticket(TimestampUUIDMixin, Base):
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     revoke_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    checked_in: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
+    checked_in_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    checked_in_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    checkin_source: Mapped[str | None] = mapped_column(String(16), nullable=True, index=True)
+    checkin_request_id: Mapped[str | None] = mapped_column(
+        String(64), unique=True, nullable=True, index=True
+    )
     import_batch_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("import_batches.id"),

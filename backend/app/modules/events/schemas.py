@@ -132,4 +132,6 @@ class EventUpdateRequest(BaseModel):
     ticket_max: int | None = Field(default=None, ge=1, le=999999)
     ticket_width: int | None = Field(default=None, ge=1, le=12)
     qr_display_mode: Literal["after_transfer_deadline", "always", "hidden"] | None = None
+    checkin_enabled: bool | None = None
+    checkin_passcode: str | None = Field(default=None, min_length=4, max_length=64)
     reason: str | None = Field(default=None, max_length=255)

@@ -99,8 +99,12 @@ def list_user_tickets(db: Session, *, user: User) -> dict[str, Any]:
                 "id": str(t.id),
                 "ticket_no": t.ticket_no,
                 "status": t.status,
+                "checked_in": t.checked_in,
+                "checked_in_at": format_iso_shanghai(t.checked_in_at),
                 "revision": t.revision,
-                "can_transfer": t.status == "ACTIVE" and now < event.transfer_deadline,
+                "can_transfer": (
+                    t.status == "ACTIVE" and not t.checked_in and now < event.transfer_deadline
+                ),
                 "revoke_reason": t.revoke_reason if t.status == "REVOKED" else None,
                 "pending_transfer": (
                     {
@@ -148,18 +152,23 @@ def get_user_ticket_detail(
     now = utcnow()
     qr_available = is_ticket_qr_available(event, now)
     qr_flag = 1 if qr_available else 0
+    chk_flag = 1 if ticket.checked_in else 0
     return {
         "id": str(ticket.id),
         "ticket_no": ticket.ticket_no,
         "status": ticket.status,
+        "checked_in": ticket.checked_in,
+        "checked_in_at": format_iso_shanghai(ticket.checked_in_at),
         "revision": ticket.revision,
         "owner_name_masked": mask_name(user.name),
         "owner_student_id_masked": mask_student_id(user.student_id),
-        "can_transfer": ticket.status == "ACTIVE" and now < event.transfer_deadline,
+        "can_transfer": (
+            ticket.status == "ACTIVE" and not ticket.checked_in and now < event.transfer_deadline
+        ),
         "can_render_image": ticket.status != "REVOKED",
         "is_qr_available": qr_available,
         "image_url": (
-            f"/api/v1/tickets/{ticket.id}/image?rev={ticket.revision}&tpl={event.template_version}&qr={qr_flag}"
+            f"/api/v1/tickets/{ticket.id}/image?rev={ticket.revision}&tpl={event.template_version}&qr={qr_flag}&chk={chk_flag}"
             if ticket.status != "REVOKED"
             else None
         ),

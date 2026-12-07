@@ -49,6 +49,7 @@ export function isWeChatBrowser(): boolean {
 export function ticketStatusLabel(status: string): string {
   const map: Record<string, string> = {
     ACTIVE: '正常可用',
+    CHECKED_IN: '已完成检票',
     PENDING_TRANSFER: '待对方接收',
     REVOKED: '已撤销失效',
   }

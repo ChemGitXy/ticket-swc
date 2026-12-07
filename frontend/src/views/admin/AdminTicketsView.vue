@@ -30,6 +30,7 @@ interface AdminTicketItem {
   id: string
   ticket_no: string
   status: string
+  checked_in?: boolean
   revision: number
   is_transferred: boolean
   owner: { id: string; name: string; student_id: string; email: string }
@@ -366,7 +367,10 @@ onMounted(loadTickets)
                 NO.{{ t.ticket_no }}
               </td>
               <td class="px-3 py-2.5">
-                <StatusBadge kind="ticket" :value="t.status" />
+                <StatusBadge
+                  kind="ticket"
+                  :value="t.status !== 'REVOKED' && t.checked_in ? 'CHECKED_IN' : t.status"
+                />
               </td>
               <td class="px-3 py-2.5">
                 <span class="font-semibold">{{ t.owner.name }}</span>

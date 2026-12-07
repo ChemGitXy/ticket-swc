@@ -1,0 +1,685 @@
+<script setup lang="ts">
+import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { RouterLink } from 'vue-router'
+import { formatShanghaiDateTime } from '@/utils/format'
+import {
+  ScanLine,
+  CheckCircle2,
+  XCircle,
+  AlertTriangle,
+  LogOut,
+  Keyboard,
+  RefreshCw,
+  Volume2,
+  VolumeX,
+} from 'lucide-vue-next'
+
+interface CheckinStats {
+  valid_tickets_count: number
+  checked_in_count: number
+  unchecked_count: number
+}
+
+interface RecentLog {
+  ticket_no: string
+  name: string
+  student_id: string
+  checked_in_at: string | null
+  checked_in_by: string
+}
+
+interface CheckinMeData {
+  authenticated: boolean
+  role?: 'STAFF' | 'ADMIN'
+  operator_name?: string
+  csrf_token?: string
+  event_title: string
+  checkin_enabled: boolean
+  passcode_configured?: boolean
+  stats?: CheckinStats
+  recent_logs?: RecentLog[]
+}
+
+interface VerifyResponse {
+  result: string
+  message: string
+  ticket: {
+    ticket_id: string
+    ticket_no: string
+    name: string
+    student_id: string
+    checked_in_at: string | null
+    checked_in_by: string
+  } | null
+  stats: CheckinStats
+}
+
+const loading = ref(true)
+const authenticated = ref(false)
+const role = ref<'STAFF' | 'ADMIN' | ''>('')
+const operatorName = ref('')
+const csrfToken = ref('')
+const eventTitle = ref('东北大学软件学院 2027 年元旦晚会')
+const checkinEnabled = ref(false)
+const passcodeConfigured = ref(false)
+const stats = ref<CheckinStats>({
+  valid_tickets_count: 0,
+  checked_in_count: 0,
+  unchecked_count: 0,
+})
+const recentLogs = ref<RecentLog[]>([])
+
+// 登录表单
+const loginPasscode = ref('')
+const loginOperator = ref('')
+const loggingIn = ref(false)
+const loginError = ref('')
+
+// 扫码与手动核验状态
+const scanInputRef = ref<HTMLInputElement | null>(null)
+const manualFormRef = ref<HTMLFormElement | null>(null)
+const scanValue = ref('')
+const manualStudentId = ref('')
+const manualTicketNo = ref('')
+const busy = ref(false)
+const showBlurHint = ref(false)
+const soundEnabled = ref(true)
+
+// 无弹窗红/绿/黄大横幅
+const banner = ref<{
+  type: 'ok' | 'err' | 'warn'
+  title: string
+  detail: string
+} | null>(null)
+let bannerTimer: ReturnType<typeof setTimeout> | null = null
+
+function playBeep(kind: 'ok' | 'err') {
+  if (!soundEnabled.value || typeof window === 'undefined') return
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+    if (!AudioCtx) return
+    const ctx = new AudioCtx()
+    const playTone = (freq: number, startOffset: number, duration: number) => {
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.type = kind === 'ok' ? 'sine' : 'square'
+      osc.frequency.value = freq
+      gain.gain.value = 0.08
+      osc.connect(gain)
+      gain.connect(ctx.destination)
+      const now = ctx.currentTime + startOffset
+      osc.start(now)
+      osc.stop(now + duration)
+    }
+    if (kind === 'ok') {
+      playTone(880, 0, 0.12)
+    } else {
+      playTone(320, 0, 0.12)
+      playTone(260, 0.16, 0.18)
+    }
+    setTimeout(() => {
+      ctx.close().catch(() => {})
+    }, 500)
+  } catch {
+    // ignore audio errors
+  }
+}
+
+function showBanner(type: 'ok' | 'err' | 'warn', title: string, detail: string, autoHideMs: number) {
+  if (bannerTimer) clearTimeout(bannerTimer)
+  banner.value = { type, title, detail }
+  if (type === 'ok') playBeep('ok')
+  if (type === 'err') playBeep('err')
+  bannerTimer = setTimeout(() => {
+    banner.value = null
+  }, autoHideMs)
+}
+
+function focusScanInput() {
+  nextTick(() => {
+    scanInputRef.value?.focus()
+  })
+}
+
+function generateRequestId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return `chk-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`
+}
+
+async function rawFetch<T>(
+  path: string,
+  options: { method?: string; body?: unknown; withCsrf?: boolean; timeoutMs?: number } = {},
+): Promise<{ status: number; data: T | null; errorMessage?: string; code?: string }> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 10000)
+  try {
+    const headers: Record<string, string> = { Accept: 'application/json' }
+    if (options.body !== undefined) headers['Content-Type'] = 'application/json'
+    if (options.withCsrf && csrfToken.value) {
+      headers['X-CSRF-Token'] = csrfToken.value
+    }
+    const resp = await fetch(`/api/v1${path}`, {
+      method: options.method || 'GET',
+      credentials: 'include',
+      headers,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal: controller.signal,
+    })
+    clearTimeout(timer)
+    const json = await resp.json().catch(() => null)
+    if (!resp.ok) {
+      return {
+        status: resp.status,
+        data: null,
+        errorMessage: json?.message || `请求失败 (HTTP ${resp.status})`,
+        code: json?.code,
+      }
+    }
+    return { status: resp.status, data: (json?.data ?? null) as T | null }
+  } catch {
+    clearTimeout(timer)
+    return { status: 0, data: null, errorMessage: '网络连接异常或请求超时' }
+  }
+}
+
+async function loadMe() {
+  loading.value = true
+  const res = await rawFetch<CheckinMeData>('/checkin/me')
+  if (res.data) {
+    eventTitle.value = res.data.event_title
+    checkinEnabled.value = res.data.checkin_enabled
+    passcodeConfigured.value = Boolean(res.data.passcode_configured)
+    authenticated.value = res.data.authenticated
+    if (res.data.authenticated) {
+      role.value = res.data.role || 'STAFF'
+      operatorName.value = res.data.operator_name || ''
+      csrfToken.value = res.data.csrf_token || ''
+      if (res.data.stats) stats.value = res.data.stats
+      if (res.data.recent_logs) recentLogs.value = res.data.recent_logs
+      focusScanInput()
+    }
+  }
+  loading.value = false
+}
+
+async function handleLogin() {
+  loginError.value = ''
+  if (!loginOperator.value.trim() || !loginPasscode.value.trim()) {
+    loginError.value = '请填写入口/检票员名称和现场检票口令'
+    return
+  }
+  loggingIn.value = true
+  const res = await rawFetch<CheckinMeData>('/checkin/login', {
+    method: 'POST',
+    body: {
+      operator_name: loginOperator.value.trim(),
+      passcode: loginPasscode.value.trim(),
+    },
+  })
+  loggingIn.value = false
+  if (!res.data) {
+    loginError.value = res.errorMessage || '登录失败，请检查检票口令'
+    return
+  }
+  authenticated.value = true
+  role.value = res.data.role || 'STAFF'
+  operatorName.value = res.data.operator_name || ''
+  csrfToken.value = res.data.csrf_token || ''
+  checkinEnabled.value = res.data.checkin_enabled
+  if (res.data.stats) stats.value = res.data.stats
+  if (res.data.recent_logs) recentLogs.value = res.data.recent_logs
+  loginPasscode.value = ''
+  focusScanInput()
+}
+
+async function handleLogout() {
+  await rawFetch('/checkin/logout', { method: 'POST', withCsrf: true })
+  authenticated.value = false
+  role.value = ''
+  operatorName.value = ''
+  csrfToken.value = ''
+  banner.value = null
+  await loadMe()
+}
+
+async function submitVerify(body: { payload?: string; student_id?: string; ticket_no?: string }) {
+  if (busy.value) {
+    showBanner('warn', '请稍候重扫', '正在处理上一张票，请等结果横幅出现后再扫下一张。', 4000)
+    focusScanInput()
+    return
+  }
+  busy.value = true
+  const res = await rawFetch<VerifyResponse>('/checkin/verify', {
+    method: 'POST',
+    withCsrf: true,
+    body: {
+      ...body,
+      request_id: generateRequestId(),
+    },
+  })
+  busy.value = false
+  scanValue.value = ''
+  manualStudentId.value = ''
+  manualTicketNo.value = ''
+
+  if (res.status === 0) {
+    showBanner(
+      'err',
+      '核验失败：网络异常',
+      '结果未确认，请对刚出示的票重新扫码；若上次已成功会提示“已签到”而不会二次入场。',
+      10000,
+    )
+    focusScanInput()
+    return
+  }
+
+  if (res.status === 401 || res.code === 'CHECKIN_NOT_LOGGED_IN') {
+    authenticated.value = false
+    loginError.value = '检票会话已失效（可能管理员已重置口令），请重新登录'
+    return
+  }
+
+  if (!res.data) {
+    showBanner('err', '核验失败', res.errorMessage || '服务端返回异常，请重扫或联系负责人', 10000)
+    focusScanInput()
+    return
+  }
+
+  stats.value = res.data.stats
+  const tk = res.data.ticket
+  switch (res.data.result) {
+    case 'success':
+      showBanner(
+        'ok',
+        '核验成功 · 准予入场',
+        tk
+          ? `姓名 ${tk.name} ｜ 学号 ${tk.student_id} ｜ 票号 NO.${tk.ticket_no} ｜ ${tk.checked_in_by} ${formatShanghaiDateTime(tk.checked_in_at)}`
+          : res.data.message,
+        8000,
+      )
+      if (tk) {
+        recentLogs.value = [
+          {
+            ticket_no: tk.ticket_no,
+            name: tk.name,
+            student_id: tk.student_id,
+            checked_in_at: tk.checked_in_at,
+            checked_in_by: tk.checked_in_by,
+          },
+          ...recentLogs.value.slice(0, 14),
+        ]
+      }
+      break
+    case 'already_checked_in':
+      showBanner(
+        'err',
+        '核验失败：已签到，请勿重复入场',
+        tk
+          ? `票号 NO.${tk.ticket_no}（${tk.name}）已于 ${formatShanghaiDateTime(tk.checked_in_at)} 由 ${tk.checked_in_by || '未知入口'} 核验入场`
+          : res.data.message,
+        10000,
+      )
+      break
+    case 'already_processed':
+      showBanner(
+        'warn',
+        '该请求已处理',
+        tk
+          ? `原核验时间：${formatShanghaiDateTime(tk.checked_in_at)} ｜ 检票员：${tk.checked_in_by}`
+          : res.data.message,
+        8000,
+      )
+      break
+    case 'checkin_disabled':
+      checkinEnabled.value = false
+      showBanner('err', '核验失败：现场检票已关闭', res.data.message, 10000)
+      break
+    default:
+      showBanner('err', `核验失败：${res.data.message}`, '请核对学生出示的正式电子票后再试。', 10000)
+      break
+  }
+  focusScanInput()
+}
+
+function handleScanSubmit() {
+  const raw = scanValue.value.trim()
+  scanValue.value = ''
+  if (!raw) return
+  submitVerify({ payload: raw })
+}
+
+function handleManualSubmit() {
+  const sid = manualStudentId.value.trim()
+  const tno = manualTicketNo.value.trim()
+  if (!sid || !tno) {
+    showBanner('warn', '请输入完整信息', '手动核验需同时填写学号和票号。', 5000)
+    return
+  }
+  submitVerify({ student_id: sid, ticket_no: tno })
+}
+
+function handleScanBlur() {
+  setTimeout(() => {
+    const active = document.activeElement
+    const inManual = Boolean(manualFormRef.value && active && manualFormRef.value.contains(active))
+    showBlurHint.value = authenticated.value && !inManual
+  }, 0)
+}
+
+function handleWindowFocus() {
+  if (authenticated.value) {
+    focusScanInput()
+  }
+}
+
+onMounted(() => {
+  loadMe()
+  window.addEventListener('focus', handleWindowFocus)
+})
+
+onBeforeUnmount(() => {
+  if (bannerTimer) clearTimeout(bannerTimer)
+  window.removeEventListener('focus', handleWindowFocus)
+})
+</script>
+
+<template>
+  <!-- 未登录：与管理端登录页一致的居中纸质卡片风格 -->
+  <div
+    v-if="!loading && !authenticated"
+    class="flex min-h-dvh items-center justify-center bg-gala-paper px-4 py-12 text-gala-ink"
+  >
+    <div class="w-full max-w-md overflow-hidden rounded-2xl border border-gala-border bg-[#FFFDF9] shadow-ticket">
+      <div class="h-1.5 w-full bg-gradient-to-r from-gala-crimson via-gala-amber to-gala-crimson" />
+      <div class="p-8">
+        <div class="flex items-center gap-3">
+          <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gala-crimson text-white">
+            <ScanLine class="h-5 w-5" />
+          </div>
+          <div>
+            <p class="text-xs font-medium text-gala-inkMuted">{{ eventTitle }}</p>
+            <h1 class="text-lg font-bold text-gala-ink">现场在线检票台</h1>
+          </div>
+        </div>
+
+        <p class="mt-3 text-xs leading-relaxed text-gala-inkMuted">
+          请输入管理员配置的现场检票口令与入口名称即可开始扫码检票，无需使用管理员总密码。
+        </p>
+
+        <div
+          v-if="!checkinEnabled"
+          class="mt-4 rounded-lg border border-amber-300 bg-[#FFF8EB] px-3.5 py-2.5 text-xs leading-relaxed text-amber-950"
+        >
+          管理员尚未开启现场在线检票，请先在管理后台「晚会基础配置」中开启并设置口令。
+        </div>
+
+        <div
+          v-if="loginError"
+          role="alert"
+          class="mt-4 rounded-lg border border-red-200 bg-[#FFF5F4] px-3.5 py-2.5 text-xs text-red-800"
+        >
+          {{ loginError }}
+        </div>
+
+        <form class="mt-5 space-y-4" @submit.prevent="handleLogin">
+          <div>
+            <label class="block text-xs font-medium text-gala-ink">入口 / 检票员名称</label>
+            <input
+              v-model="loginOperator"
+              type="text"
+              required
+              maxlength="32"
+              placeholder="例如：1号门-小李"
+              class="mt-1.5 block min-h-[44px] w-full rounded-lg border border-gala-border bg-white px-3.5 text-sm focus:border-gala-crimson focus:outline-none focus:ring-2 focus:ring-gala-crimson/15"
+            />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gala-ink">现场检票口令</label>
+            <input
+              v-model="loginPasscode"
+              type="password"
+              required
+              maxlength="64"
+              placeholder="请输入管理员提供的检票口令"
+              class="mt-1.5 block min-h-[44px] w-full rounded-lg border border-gala-border bg-white px-3.5 font-mono text-sm focus:border-gala-crimson focus:outline-none focus:ring-2 focus:ring-gala-crimson/15"
+            />
+          </div>
+
+          <button
+            type="submit"
+            :disabled="loggingIn || !checkinEnabled"
+            class="flex min-h-[46px] w-full items-center justify-center rounded-lg bg-gala-crimson px-4 text-sm font-semibold text-white transition hover:bg-gala-crimsonDark disabled:opacity-50"
+          >
+            {{ loggingIn ? '正在验证口令…' : '进入现场检票台' }}
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- 加载中或已登录：与票务管理后台一致的暖纸红金风格 -->
+  <div v-else class="min-h-dvh bg-[#F6F1E9] text-gala-ink">
+    <div class="h-1.5 w-full bg-gradient-to-r from-gala-crimson via-gala-amber to-gala-crimson" />
+    <header class="border-b border-gala-border bg-[#FFFDF9] shadow-panel">
+      <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
+        <div class="flex items-center gap-3">
+          <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gala-crimson text-white">
+            <ScanLine class="h-5 w-5" />
+          </div>
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <h1 class="text-base font-bold tracking-tight text-gala-ink sm:text-lg">
+                现场在线检票台
+              </h1>
+              <span
+                class="rounded-full border px-2.5 py-0.5 text-[11px] font-semibold"
+                :class="
+                  checkinEnabled
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                    : 'border-red-200 bg-red-50 text-red-800'
+                "
+              >
+                {{ checkinEnabled ? '检票开放中' : '检票已关闭' }}
+              </span>
+            </div>
+            <p class="mt-0.5 text-xs text-gala-inkMuted">
+              {{ eventTitle }} ｜ 当前检票员：<strong class="text-gala-ink">{{ operatorName }}</strong>
+            </p>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            class="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-gala-border bg-[#FFFDF9] px-3 text-xs font-semibold text-gala-ink hover:bg-gala-paperWarm"
+            @click="soundEnabled = !soundEnabled"
+          >
+            <Volume2 v-if="soundEnabled" class="h-3.5 w-3.5 text-gala-crimson" />
+            <VolumeX v-else class="h-3.5 w-3.5 text-gala-inkMuted" />
+            <span>{{ soundEnabled ? '提示音已开' : '提示音已关' }}</span>
+          </button>
+          <button
+            type="button"
+            class="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-gala-border bg-[#FFFDF9] px-3 text-xs font-semibold text-gala-ink hover:bg-gala-paperWarm"
+            @click="loadMe"
+          >
+            <RefreshCw class="h-3.5 w-3.5" />
+            <span>刷新数据</span>
+          </button>
+          <RouterLink
+            v-if="role === 'ADMIN'"
+            to="/admin/dashboard"
+            class="inline-flex min-h-[38px] items-center rounded-lg bg-gala-crimson px-3.5 text-xs font-semibold text-white hover:bg-gala-crimsonDark"
+          >
+            返回管理后台
+          </RouterLink>
+          <button
+            v-if="role === 'STAFF'"
+            type="button"
+            class="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-gala-crimson/40 bg-[#FFF5F4] px-3 text-xs font-semibold text-gala-crimson hover:bg-gala-crimson hover:text-white transition"
+            @click="handleLogout"
+          >
+            <LogOut class="h-3.5 w-3.5" />
+            <span>退出检票</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="mx-auto max-w-6xl px-4 py-6 sm:px-6">
+      <div v-if="loading" class="h-64 animate-pulse rounded-xl border border-gala-border bg-[#FFFDF9]" />
+
+      <div v-else class="space-y-5">
+        <!-- 实时到场统计条 -->
+        <div class="grid gap-4 sm:grid-cols-3">
+          <div class="rounded-xl border border-gala-border bg-[#FFFDF9] p-4 shadow-panel">
+            <span class="text-xs font-medium text-gala-inkMuted">有效总票数</span>
+            <p class="mt-1.5 font-mono text-3xl font-bold text-gala-ink tabular-nums">
+              {{ stats.valid_tickets_count }}
+              <span class="font-sans text-xs font-normal text-gala-inkMuted">张</span>
+            </p>
+          </div>
+          <div class="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 shadow-panel">
+            <span class="text-xs font-medium text-emerald-900">已完成检票（已到场）</span>
+            <p class="mt-1.5 font-mono text-3xl font-bold text-emerald-800 tabular-nums">
+              {{ stats.checked_in_count }}
+              <span class="font-sans text-xs font-normal text-emerald-900/75">张</span>
+            </p>
+          </div>
+          <div class="rounded-xl border border-gala-border bg-[#FFFDF9] p-4 shadow-panel">
+            <span class="text-xs font-medium text-gala-inkMuted">待入场票数</span>
+            <p class="mt-1.5 font-mono text-3xl font-bold text-gala-crimson tabular-nums">
+              {{ stats.unchecked_count }}
+              <span class="font-sans text-xs font-normal text-gala-inkMuted">张</span>
+            </p>
+          </div>
+        </div>
+
+        <!-- 醒目无弹窗核验结果横幅 -->
+        <div
+          v-if="banner"
+          class="flex items-start gap-3.5 rounded-xl border-2 p-5 shadow-ticket transition"
+          :class="{
+            'border-emerald-500 bg-emerald-600 text-white': banner.type === 'ok',
+            'border-gala-crimson bg-gala-crimson text-white': banner.type === 'err',
+            'border-amber-500 bg-[#FFF8EB] text-amber-950': banner.type === 'warn',
+          }"
+          role="status"
+          aria-live="assertive"
+        >
+          <CheckCircle2 v-if="banner.type === 'ok'" class="mt-0.5 h-8 w-8 shrink-0" />
+          <XCircle v-else-if="banner.type === 'err'" class="mt-0.5 h-8 w-8 shrink-0" />
+          <AlertTriangle v-else class="mt-0.5 h-8 w-8 shrink-0 text-amber-700" />
+          <div class="space-y-1">
+            <p class="text-xl font-bold tracking-tight sm:text-2xl">{{ banner.title }}</p>
+            <p class="text-sm opacity-95">{{ banner.detail }}</p>
+          </div>
+        </div>
+
+        <!-- 扫码枪失焦提醒 -->
+        <button
+          v-if="showBlurHint"
+          type="button"
+          class="flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-amber-400 bg-[#FFF8EB] py-3 text-xs font-bold text-amber-950 sm:text-sm"
+          @click="focusScanInput"
+        >
+          <AlertTriangle class="h-4 w-4 text-gala-crimson" />
+          <span>扫码框已失去焦点，请点击此处或扫码框恢复连续扫码</span>
+        </button>
+
+        <!-- 主扫码区 + 最近流水 -->
+        <div class="grid gap-5 lg:grid-cols-5">
+          <section class="lg:col-span-3 rounded-xl border border-gala-border bg-[#FFFDF9] p-6 shadow-panel space-y-5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h2 class="flex items-center gap-2 text-base font-bold text-gala-ink">
+                <ScanLine class="h-5 w-5 text-gala-crimson" />
+                <span>扫码枪连续核验区（自动聚焦）</span>
+              </h2>
+              <span class="rounded bg-gala-paperWarm px-2 py-0.5 text-[11px] font-medium text-gala-inkMuted">
+                请保持电脑输入法为英文
+              </span>
+            </div>
+
+            <form @submit.prevent="handleScanSubmit">
+              <input
+                ref="scanInputRef"
+                v-model="scanValue"
+                type="text"
+                autocomplete="off"
+                placeholder="光标停在此处，扫码枪扫学生电子票二维码即自动提交核验…"
+                class="block min-h-[52px] w-full rounded-xl border-2 border-gala-crimson/70 bg-white px-4 font-mono text-sm focus:border-gala-crimson focus:outline-none focus:ring-2 focus:ring-gala-crimson/15 sm:text-base"
+                @focus="showBlurHint = false"
+                @blur="handleScanBlur"
+              />
+            </form>
+            <p class="text-xs text-gala-inkMuted">
+              无需点击弹窗或确认按钮：扫完一位自动弹出绿/红结果横幅，立刻可以继续扫下一位。
+            </p>
+
+            <!-- 手动学号+票号兜底 -->
+            <form
+              ref="manualFormRef"
+              class="border-t border-gala-border/70 pt-4 space-y-3"
+              @submit.prevent="handleManualSubmit"
+            >
+              <h3 class="flex items-center gap-1.5 text-xs font-bold text-gala-inkMuted">
+                <Keyboard class="h-4 w-4 text-gala-crimson" />
+                <span>无码/屏幕损坏兜底：手动输入学号与票号核验</span>
+              </h3>
+              <div class="grid gap-2.5 sm:grid-cols-3">
+                <input
+                  v-model="manualStudentId"
+                  type="text"
+                  maxlength="32"
+                  placeholder="学号（保留前导零）"
+                  class="min-h-[40px] rounded-lg border border-gala-border bg-white px-3 font-mono text-xs focus:border-gala-crimson focus:outline-none focus:ring-2 focus:ring-gala-crimson/15"
+                />
+                <input
+                  v-model="manualTicketNo"
+                  type="text"
+                  maxlength="32"
+                  placeholder="票号（如 0086）"
+                  class="min-h-[40px] rounded-lg border border-gala-border bg-white px-3 font-mono text-xs focus:border-gala-crimson focus:outline-none focus:ring-2 focus:ring-gala-crimson/15"
+                />
+                <button
+                  type="submit"
+                  :disabled="busy"
+                  class="min-h-[40px] rounded-lg bg-gala-crimson px-4 text-xs font-semibold text-white hover:bg-gala-crimsonDark disabled:opacity-50"
+                >
+                  手动核验放行
+                </button>
+              </div>
+            </form>
+          </section>
+
+          <!-- 右侧：最近入场流水 -->
+          <section class="lg:col-span-2 rounded-xl border border-gala-border bg-[#FFFDF9] p-5 shadow-panel space-y-3">
+            <h2 class="text-sm font-bold text-gala-ink">最近检票入场流水</h2>
+            <div v-if="recentLogs.length === 0" class="py-10 text-center text-xs text-gala-inkMuted">
+              暂无入场记录
+            </div>
+            <ul v-else class="divide-y divide-gala-border/60 text-xs">
+              <li
+                v-for="item in recentLogs"
+                :key="`${item.ticket_no}-${item.checked_in_at}`"
+                class="flex items-center justify-between gap-2 py-2.5"
+              >
+                <div>
+                  <span class="font-mono font-bold text-gala-crimson">NO.{{ item.ticket_no }}</span>
+                  <span class="ml-2 font-semibold text-gala-ink">{{ item.name }}</span>
+                  <span class="ml-1 font-mono text-gala-inkMuted">({{ item.student_id }})</span>
+                </div>
+                <div class="text-right text-[11px] text-gala-inkMuted">
+                  <p>{{ item.checked_in_by }}</p>
+                  <p class="font-mono">{{ formatShanghaiDateTime(item.checked_in_at) }}</p>
+                </div>
+              </li>
+            </ul>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+</template>

@@ -113,6 +113,8 @@ def create_transfer(
 
     if ticket.status == "REVOKED":
         raise conflict("该电子票已被管理员撤销，禁止转让", code="TICKET_REVOKED")
+    if ticket.checked_in:
+        raise conflict("该电子票已完成检票入场，禁止再发起转票", code="TICKET_ALREADY_CHECKED_IN")
 
     # 检查是否存在已超时但尚未结清的旧请求，若有则当场结清
     if ticket.status == "PENDING_TRANSFER":

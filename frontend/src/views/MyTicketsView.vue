@@ -143,9 +143,12 @@ onMounted(loadTickets)
       >
         <div class="h-1.5 w-full bg-gradient-to-r from-gala-crimson via-gala-amber to-gala-crimson" />
         <div class="p-4">
-          <div class="flex items-center justify-between">
+          <div class="flex items-center justify-between gap-2">
             <span class="text-xs font-medium text-gala-inkMuted">票号 · 现场抽奖号码</span>
-            <StatusBadge kind="ticket" :value="item.status" />
+            <StatusBadge
+              kind="ticket"
+              :value="item.status !== 'REVOKED' && item.checked_in ? 'CHECKED_IN' : item.status"
+            />
           </div>
 
           <div class="mt-2 flex items-baseline justify-between">
@@ -170,6 +173,12 @@ onMounted(loadTickets)
             class="ticket-perforation mt-3.5 pt-3 text-xs text-red-800"
           >
             该票已被撤销失效{{ item.revoke_reason ? `：${item.revoke_reason}` : '' }}
+          </div>
+          <div
+            v-else-if="item.checked_in"
+            class="ticket-perforation mt-3.5 pt-3 text-xs font-medium text-emerald-800"
+          >
+            已完成检票入场{{ item.checked_in_at ? `（${formatShanghaiDateTime(item.checked_in_at)}）` : '' }}，该票号仍可参与晚会现场抽奖。
           </div>
           <div
             v-else

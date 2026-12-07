@@ -21,6 +21,7 @@ from app.core.response import error_payload, ok
 from app.db.session import get_session_factory
 from app.modules.admin.router import router as admin_router
 from app.modules.auth.router import admin_auth_router, router as auth_router
+from app.modules.checkin.router import router as checkin_router
 from app.modules.events.router import admin_event_router, public_router as event_public_router
 from app.modules.events.service import ensure_event_config
 from app.modules.imports.router import admin_imports_router
@@ -164,6 +165,7 @@ def create_app() -> FastAPI:
     app.include_router(ticket_transfer_router, prefix=f"{prefix}/tickets", tags=["transfers"])
     app.include_router(transfers_router, prefix=f"{prefix}/transfers", tags=["transfers"])
     app.include_router(invites_router, prefix=f"{prefix}/invites", tags=["invites"])
+    app.include_router(checkin_router, prefix=f"{prefix}/checkin", tags=["checkin"])
 
     app.include_router(admin_auth_router, prefix=f"{prefix}/admin/auth", tags=["admin-auth"])
     app.include_router(admin_event_router, prefix=f"{prefix}/admin", tags=["admin-event"])
