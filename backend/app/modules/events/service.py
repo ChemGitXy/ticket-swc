@@ -121,6 +121,23 @@ def resolve_background_file(event: EventConfig) -> Path | None:
     return _locate_seed_visual()
 
 
+def get_qr_display_mode(event: EventConfig) -> str:
+    raw = (event.template_config or {}).get("qr_display_mode")
+    if raw in {"after_transfer_deadline", "always", "hidden"}:
+        return str(raw)
+    return "after_transfer_deadline"
+
+
+def is_ticket_qr_available(event: EventConfig, now: datetime | None = None) -> bool:
+    current = now or utcnow()
+    mode = get_qr_display_mode(event)
+    if mode == "always":
+        return True
+    if mode == "hidden":
+        return False
+    return current >= event.transfer_deadline
+
+
 def serialize_public_event(event: EventConfig) -> dict[str, Any]:
     now = utcnow()
     bg_file = resolve_background_file(event)
@@ -134,6 +151,8 @@ def serialize_public_event(event: EventConfig) -> dict[str, Any]:
         "starts_at": format_iso_shanghai(event.starts_at),
         "transfer_deadline": format_iso_shanghai(event.transfer_deadline),
         "is_transfer_open": now < event.transfer_deadline,
+        "qr_display_mode": get_qr_display_mode(event),
+        "is_qr_available": is_ticket_qr_available(event, now),
         "has_banner": bg_file is not None,
         "banner_url": f"/api/v1/event/banner?v={event.template_version}" if bg_file else None,
         "server_time": format_iso_shanghai(now),
@@ -217,6 +236,13 @@ def update_event_config(
     event.ticket_max = new_max
     event.ticket_width = new_width
 
+    if req.qr_display_mode is not None:
+        tpl_dict = TemplateConfigSchema(**(event.template_config or {})).model_dump()
+        if tpl_dict.get("qr_display_mode") != req.qr_display_mode:
+            tpl_dict["qr_display_mode"] = req.qr_display_mode
+            event.template_config = tpl_dict
+            visual_changed = True
+
     if visual_changed:
         event.template_version += 1
 
@@ -267,6 +293,8 @@ async def update_template_and_background(
     if template_config_raw:
         try:
             parsed = json.loads(template_config_raw)
+            if "qr_display_mode" not in parsed:
+                parsed["qr_display_mode"] = current_cfg.qr_display_mode
             current_cfg = TemplateConfigSchema(**parsed)
         except (json.JSONDecodeError, ValueError) as exc:
             raise bad_input(f"票面坐标配置格式不合法：{exc}") from exc

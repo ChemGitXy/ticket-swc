@@ -115,6 +115,7 @@ def render_ticket_png_bytes(
     holder_student_id: str,
     ticket_no: str,
     override_cfg: TemplateConfigSchema | None = None,
+    show_qr_code: bool = True,
 ) -> bytes:
     cfg = override_cfg or TemplateConfigSchema(**(event.template_config or {}))
     cw, ch = cfg.canvas_width, cfg.canvas_height
@@ -301,7 +302,7 @@ def render_ticket_png_bytes(
             fill=cfg.security_tip_color,
         )
 
-    # 绘制白色衬底框与高清检票二维码
+    # 绘制白色衬底框与高清检票二维码（或转票期间暂未开放占位提示）
     pad = cfg.qr_pad
     box_left = max(0, cfg.qr_x - pad)
     box_top = max(0, cfg.qr_y - pad)
@@ -310,23 +311,68 @@ def render_ticket_png_bytes(
     draw.rounded_rectangle(
         [(box_left, box_top), (box_right, box_bottom)],
         radius=14,
-        fill="#FFFFFF",
+        fill="#FFFFFF" if show_qr_code else "#FFF9F0",
         outline="#E2CCA8",
         width=2,
     )
 
-    qr_payload = build_qr_payload(holder_name, holder_student_id, ticket_no)
-    qr_img = _render_qr_image(qr_payload, cfg.qr_size)
-    canvas.paste(qr_img, (cfg.qr_x, cfg.qr_y))
+    if show_qr_code:
+        qr_payload = build_qr_payload(holder_name, holder_student_id, ticket_no)
+        qr_img = _render_qr_image(qr_payload, cfg.qr_size)
+        canvas.paste(qr_img, (cfg.qr_x, cfg.qr_y))
+        caption_default = cfg.qr_caption_text.strip()
+    else:
+        inner_pad = max(10, cfg.qr_size // 18)
+        draw.rounded_rectangle(
+            [
+                (cfg.qr_x + inner_pad, cfg.qr_y + inner_pad),
+                (cfg.qr_x + cfg.qr_size - inner_pad, cfg.qr_y + cfg.qr_size - inner_pad),
+            ],
+            radius=10,
+            outline="#DEC398",
+            width=2,
+        )
+        f_title = _load_font(max(16, int(cfg.qr_size * 0.088)), bold=True)
+        f_sub = _load_font(max(14, int(cfg.qr_size * 0.076)), bold=False)
+        f_time = _load_font(max(12, int(cfg.qr_size * 0.066)), bold=False)
 
-    if cfg.show_qr_caption and cfg.qr_caption_text.strip() and cfg.qr_y + cfg.qr_size + 40 < ch:
+        mode = cfg.qr_display_mode
+        if mode == "after_transfer_deadline":
+            deadline_txt = event.transfer_deadline.astimezone(SHANGHAI_TZ).strftime("%m月%d日 %H:%M 解锁")
+            lines_spec = [
+                ("检票码暂未开放", f_title, "#C82814"),
+                ("转票截止后解锁", f_sub, "#3B2822"),
+                (deadline_txt, f_time, "#7A5E52"),
+            ]
+        else:
+            lines_spec = [
+                ("检票码暂未开放", f_title, "#C82814"),
+                ("请等待统一开放", f_sub, "#5C463C"),
+            ]
+
+        line_heights = []
+        line_widths = []
+        for txt, fnt, _ in lines_spec:
+            bb = draw.textbbox((0, 0), txt, font=fnt)
+            line_widths.append(bb[2] - bb[0])
+            line_heights.append(bb[3] - bb[1])
+
+        gap = max(10, int(cfg.qr_size * 0.055))
+        total_h = sum(line_heights) + gap * (len(lines_spec) - 1)
+        cur_ty = cfg.qr_y + (cfg.qr_size - total_h) // 2
+        for idx, (txt, fnt, col) in enumerate(lines_spec):
+            tx = cfg.qr_x + (cfg.qr_size - line_widths[idx]) // 2
+            draw.text((tx, cur_ty), txt, font=fnt, fill=col)
+            cur_ty += line_heights[idx] + gap
+        caption_default = "转票截止后开放检票码"
+
+    if cfg.show_qr_caption and caption_default and cfg.qr_y + cfg.qr_size + 40 < ch:
         qr_caption_font = _load_font(cfg.qr_caption_font_size, bold=False)
-        caption = cfg.qr_caption_text.strip()
-        c_box = draw.textbbox((0, 0), caption, font=qr_caption_font)
+        c_box = draw.textbbox((0, 0), caption_default, font=qr_caption_font)
         cap_x = cfg.qr_x + (cfg.qr_size - (c_box[2] - c_box[0])) // 2
         draw.text(
             (cap_x, cfg.qr_y + cfg.qr_size + pad + 8),
-            caption,
+            caption_default,
             font=qr_caption_font,
             fill=cfg.qr_caption_color,
         )
@@ -341,10 +387,12 @@ def get_or_render_ticket_png(
     event: EventConfig,
     ticket: Ticket,
     owner: User,
+    show_qr_code: bool = True,
 ) -> bytes:
-    """按票据ID、revision、模板版本及当前持票人计算私有缓存键，无明文个人信息落盘文件名。"""
+    """按票据ID、revision、模板版本、二维码开放状态及当前持票人计算私有缓存键，无明文个人信息落盘文件名。"""
     settings = get_settings()
-    raw_key = f"{ticket.id}:rev={ticket.revision}:tpl={event.template_version}:owner={owner.id}"
+    qr_flag = 1 if show_qr_code else 0
+    raw_key = f"{ticket.id}:rev={ticket.revision}:tpl={event.template_version}:owner={owner.id}:qr={qr_flag}"
     digest = hmac.new(
         settings.session_secret.encode("utf-8"),
         raw_key.encode("utf-8"),
@@ -363,6 +411,7 @@ def get_or_render_ticket_png(
         holder_name=owner.name,
         holder_student_id=owner.student_id,
         ticket_no=ticket.ticket_no,
+        show_qr_code=show_qr_code,
     )
     cache_file.write_bytes(png_bytes)
     return png_bytes

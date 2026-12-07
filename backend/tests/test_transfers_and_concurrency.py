@@ -133,10 +133,10 @@ def test_new_user_accept_existing_user_multi_tickets_and_qr_refresh(app):
     jia_hist = c_jia.get("/api/v1/transfers").json()["data"]["outgoing"]
     assert len(jia_hist) == 1 and jia_hist[0]["state"] == "ACCEPTED" and jia_hist[0]["ticket_id"] is None
 
-    # 新持票人丙同学查看电子票，二维码三元组已刷新为 丙同学,00240088,原票号（AC11）
+    # 转票开放期间查看电子票：默认隐藏检票二维码以防旧截图外流
     bing_img = c_bing.get(f"/api/v1/tickets/{ticket_id}/image")
     assert bing_img.status_code == 200
-    assert decode_qr_from_png(bing_img.content) == f"丙同学,00240088,{ticket_no}"
+    assert decode_qr_from_png(bing_img.content) == ""
 
     # 3. 丙同学继续将该票转给已有账号的乙同学（AC08, AC05 多票持有）
     tr2_resp = c_bing.post(
@@ -173,6 +173,18 @@ def test_new_user_accept_existing_user_multi_tickets_and_qr_refresh(app):
 
     yi_tickets = c_yi.get("/api/v1/tickets").json()["data"]["items"]
     assert len(yi_tickets) == 2
+
+    # 到达全局转票截止时间后，系统自动向最终持票人开放检票二维码，且二维码三元组已刷新为乙同学（AC11）
+    c_admin = TestClient(app)
+    adm_csrf = login_as_admin(c_admin)
+    past_deadline = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+    dl_resp = c_admin.patch(
+        "/api/v1/admin/event",
+        json={"transfer_deadline": past_deadline, "reason": "转票截止自动解锁二维码测试"},
+        headers={"X-CSRF-Token": adm_csrf},
+    )
+    assert dl_resp.status_code == 200
+
     for item in yi_tickets:
         raw_png = c_yi.get(f"/api/v1/tickets/{item['id']}/image").content
         assert decode_qr_from_png(raw_png) == f"乙同学,20230002,{item['ticket_no']}"

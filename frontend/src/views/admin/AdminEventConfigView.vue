@@ -21,6 +21,7 @@ const basicForm = reactive({
   contact_info: '',
   starts_at_local: '',
   transfer_deadline_local: '',
+  qr_display_mode: 'after_transfer_deadline' as 'after_transfer_deadline' | 'always' | 'hidden',
   ticket_min: 1,
   ticket_max: 1500,
   ticket_width: 4,
@@ -36,6 +37,7 @@ function populateForms(data: AdminEventInfo) {
   basicForm.contact_info = data.contact_info
   basicForm.starts_at_local = toDatetimeLocalValue(data.starts_at)
   basicForm.transfer_deadline_local = toDatetimeLocalValue(data.transfer_deadline)
+  basicForm.qr_display_mode = data.qr_display_mode || 'after_transfer_deadline'
   basicForm.ticket_min = data.ticket_min
   basicForm.ticket_max = data.ticket_max
   basicForm.ticket_width = data.ticket_width
@@ -66,6 +68,7 @@ async function handleSaveBasic() {
       contact_info: basicForm.contact_info,
       starts_at: fromDatetimeLocalToIso(basicForm.starts_at_local),
       transfer_deadline: fromDatetimeLocalToIso(basicForm.transfer_deadline_local),
+      qr_display_mode: basicForm.qr_display_mode,
       reason: basicForm.reason || undefined,
     }
     if (!eventInfo.value?.range_locked) {
@@ -154,6 +157,17 @@ onMounted(loadEvent)
               required
               class="mt-1 block min-h-[40px] w-full rounded-lg border border-gala-border bg-white px-3 font-mono text-sm"
             />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gala-ink">检票二维码开放策略</label>
+            <select
+              v-model="basicForm.qr_display_mode"
+              class="mt-1 block min-h-[40px] w-full rounded-lg border border-gala-border bg-white px-3 text-sm"
+            >
+              <option value="after_transfer_deadline">转票截止后自动开放（推荐 · 防转票前旧码截图）</option>
+              <option value="always">立即向持票学生开放二维码</option>
+              <option value="hidden">暂不开放二维码（手动锁定）</option>
+            </select>
           </div>
           <div>
             <label class="block text-xs font-medium text-gala-ink">调整截止时间备注原因（记入审计日志）</label>

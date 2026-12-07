@@ -63,7 +63,23 @@ def test_ticket_rendering_qr_decoding_access_control_and_revoke(app):
     ticket_no = tk["ticket_no"]
     assert len(ticket_no) == 4
 
-    # 渲染完整电子票 PNG 并用 OpenCV 实测解码二维码三元组（AC06）
+    # 默认策略为“转票截止后开放二维码”：转票截止前图片不含二维码，防止旧码截图外流
+    detail_before = c_chen.get(f"/api/v1/tickets/{ticket_id}").json()["data"]
+    assert detail_before["is_qr_available"] is False
+    locked_img_resp = c_chen.get(f"/api/v1/tickets/{ticket_id}/image")
+    assert locked_img_resp.status_code == 200
+    assert decode_qr_from_png(locked_img_resp.content) == ""
+
+    # 管理员将二维码开放策略设为立即开放（或到达转票截止时间）后，渲染完整电子票 PNG 并用 OpenCV 实测解码二维码三元组（AC06）
+    unlock_resp = admin.patch(
+        "/api/v1/admin/event",
+        json={"qr_display_mode": "always"},
+        headers={"X-CSRF-Token": admin_csrf},
+    )
+    assert unlock_resp.status_code == 200
+    detail_after = c_chen.get(f"/api/v1/tickets/{ticket_id}").json()["data"]
+    assert detail_after["is_qr_available"] is True
+
     img_resp = c_chen.get(f"/api/v1/tickets/{ticket_id}/image")
     assert img_resp.status_code == 200
     assert img_resp.headers["content-type"] == "image/png"

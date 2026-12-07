@@ -15,6 +15,7 @@ import {
   X,
   Undo2,
   RefreshCw,
+  Clock,
 } from 'lucide-vue-next'
 
 const route = useRoute()
@@ -123,6 +124,26 @@ onMounted(fetchDetail)
           </p>
         </div>
         <StatusBadge kind="ticket" :value="detail.status" />
+      </div>
+
+      <!-- 转票期间二维码暂未开放提示卡 -->
+      <div
+        v-if="detail.can_render_image && detail.is_qr_available === false"
+        class="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-[#FFF8EB] p-3.5 text-xs leading-relaxed text-amber-950"
+      >
+        <Clock class="mt-0.5 h-4 w-4 shrink-0 text-gala-crimson" />
+        <div>
+          <p class="font-semibold text-gala-crimson">
+            {{
+              detail.event.qr_display_mode === 'after_transfer_deadline'
+                ? `入场检票二维码将于转票截止（${formatShanghaiDateTime(detail.event.transfer_deadline)}）后自动开放`
+                : '入场检票二维码当前暂未开放'
+            }}
+          </p>
+          <p class="mt-0.5 text-amber-900">
+            为防止转票前的旧二维码截图外流失效，转票结束前仅展示抽奖票号与票面预览；请于转票截止后重新打开本页保存带二维码的正式电子票。
+          </p>
+        </div>
       </div>
 
       <!-- 完整合成高清电子票主体区域 -->

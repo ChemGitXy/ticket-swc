@@ -15,11 +15,17 @@ from app.modules.auth import service
 def verify_same_origin(request: Request) -> None:
     if request.method not in {"POST", "PUT", "PATCH", "DELETE"}:
         return
+    sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    if sec_fetch_site == "cross-site":
+        raise forbidden("跨站请求来源校验未通过", code="ORIGIN_FORBIDDEN")
+
     origin = request.headers.get("origin")
-    if not origin:
+    referer = request.headers.get("referer")
+    source_url = origin or referer
+    if not source_url:
         return
-    parsed_origin = urlparse(origin)
-    origin_host = parsed_origin.netloc.lower()
+    parsed_source = urlparse(source_url)
+    origin_host = parsed_source.netloc.lower()
     req_host = (
         request.headers.get("x-forwarded-host")
         or request.headers.get("host")

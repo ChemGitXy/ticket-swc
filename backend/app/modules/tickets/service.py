@@ -15,6 +15,7 @@ from app.modules.events.schemas import TemplatePreviewRenderRequest
 from app.modules.events.service import (
     ensure_event_config,
     format_iso_shanghai,
+    is_ticket_qr_available,
     serialize_public_event,
 )
 from app.modules.tickets.renderer import get_or_render_ticket_png, render_ticket_png_bytes
@@ -145,6 +146,8 @@ def get_user_ticket_detail(
         ).scalar_one_or_none()
 
     now = utcnow()
+    qr_available = is_ticket_qr_available(event, now)
+    qr_flag = 1 if qr_available else 0
     return {
         "id": str(ticket.id),
         "ticket_no": ticket.ticket_no,
@@ -154,8 +157,9 @@ def get_user_ticket_detail(
         "owner_student_id_masked": mask_student_id(user.student_id),
         "can_transfer": ticket.status == "ACTIVE" and now < event.transfer_deadline,
         "can_render_image": ticket.status != "REVOKED",
+        "is_qr_available": qr_available,
         "image_url": (
-            f"/api/v1/tickets/{ticket.id}/image?rev={ticket.revision}&tpl={event.template_version}"
+            f"/api/v1/tickets/{ticket.id}/image?rev={ticket.revision}&tpl={event.template_version}&qr={qr_flag}"
             if ticket.status != "REVOKED"
             else None
         ),
@@ -196,7 +200,13 @@ def get_user_ticket_image_bytes(
     if ticket.status == "REVOKED":
         raise conflict("该电子票已被撤销，无法继续查看或使用二维码", code="TICKET_REVOKED")
 
-    png_bytes = get_or_render_ticket_png(event=event, ticket=ticket, owner=user)
+    show_qr = is_ticket_qr_available(event)
+    png_bytes = get_or_render_ticket_png(
+        event=event,
+        ticket=ticket,
+        owner=user,
+        show_qr_code=show_qr,
+    )
     filename = f"ticket_{ticket.ticket_no}.png"
     return png_bytes, filename
 

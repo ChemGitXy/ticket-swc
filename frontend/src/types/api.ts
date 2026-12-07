@@ -15,6 +15,8 @@ export interface ApiErrorPayload {
   field_errors?: FieldError[]
 }
 
+export type QrDisplayMode = 'after_transfer_deadline' | 'always' | 'hidden'
+
 export interface PublicEventInfo {
   id: string
   title: string
@@ -25,12 +27,15 @@ export interface PublicEventInfo {
   starts_at: string
   transfer_deadline: string
   is_transfer_open: boolean
+  qr_display_mode?: QrDisplayMode
+  is_qr_available?: boolean
   has_banner: boolean
   banner_url: string | null
   server_time: string
 }
 
 export interface TemplateConfig {
+  qr_display_mode?: QrDisplayMode
   layout_mode: 'poster_with_stub' | 'full_overlay'
   canvas_width: number
   canvas_height: number
@@ -161,6 +166,7 @@ export interface TicketDetail extends TicketListItem {
   owner_name_masked: string
   owner_student_id_masked: string
   can_render_image: boolean
+  is_qr_available?: boolean
   image_url: string | null
   event: PublicEventInfo
 }

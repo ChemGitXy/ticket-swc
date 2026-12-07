@@ -153,7 +153,7 @@ onMounted(loadTickets)
               NO.{{ item.ticket_no }}
             </span>
             <span class="inline-flex items-center gap-1 text-xs font-semibold text-gala-ink">
-              <span>查看票面与二维码</span>
+              <span>{{ eventInfo?.is_qr_available === false ? '查看票面与转票' : '查看票面与二维码' }}</span>
               <ArrowRight class="h-4 w-4 text-gala-crimson" />
             </span>
           </div>

@@ -9,6 +9,11 @@ HEX_COLOR_PATTERN = r"^#[0-9A-Fa-f]{6}$"
 
 
 class TemplateConfigSchema(BaseModel):
+    # 0. 二维码开放策略
+    qr_display_mode: Literal["after_transfer_deadline", "always", "hidden"] = (
+        "after_transfer_deadline"
+    )
+
     # 1. 画布、主视觉与外框
     layout_mode: Literal["poster_with_stub", "full_overlay"] = "poster_with_stub"
     canvas_width: int = Field(default=1080, ge=600, le=3000)
@@ -126,4 +131,5 @@ class EventUpdateRequest(BaseModel):
     ticket_min: int | None = Field(default=None, ge=1, le=999999)
     ticket_max: int | None = Field(default=None, ge=1, le=999999)
     ticket_width: int | None = Field(default=None, ge=1, le=12)
+    qr_display_mode: Literal["after_transfer_deadline", "always", "hidden"] | None = None
     reason: str | None = Field(default=None, max_length=255)

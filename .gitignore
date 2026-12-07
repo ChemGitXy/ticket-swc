@@ -44,13 +44,7 @@ CLAUDE.md
 .aider*
 
 # Internal Specs, Prompts & Process Reports (keep docs/主视觉.jpg and user/admin/ops guides)
-docs/prompt.md
-docs/01_*.md
-docs/02_*.md
-docs/03_*.md
-docs/DECISIONS.md
-docs/TEST_REPORT.md
-docs/ACCEPTANCE_REPORT.md
+docs/*.md
 
 # Runtime Storage, Archives, Logs & OS/Editor Files
 storage/

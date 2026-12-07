@@ -15,6 +15,7 @@ import {
 } from 'lucide-vue-next'
 
 const DEFAULT_TEMPLATE: TemplateConfig = {
+  qr_display_mode: 'after_transfer_deadline',
   layout_mode: 'poster_with_stub',
   canvas_width: 1080,
   canvas_height: 1620,
