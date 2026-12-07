@@ -117,7 +117,13 @@ class Ticket(TimestampUUIDMixin, Base):
     __tablename__ = "tickets"
     __table_args__ = (
         UniqueConstraint("event_id", "ticket_no", name="uq_tickets_event_ticket_no"),
-        UniqueConstraint("event_id", "initial_owner_id", name="uq_tickets_event_initial_owner"),
+        Index(
+            "uq_tickets_event_batch_initial_owner",
+            "event_id",
+            "initial_owner_id",
+            unique=True,
+            postgresql_where=text("import_batch_id IS NOT NULL"),
+        ),
     )
 
     event_id: Mapped[uuid.UUID] = mapped_column(

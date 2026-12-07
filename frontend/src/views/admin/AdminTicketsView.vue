@@ -1,10 +1,30 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { apiRequest, HttpApiError } from '@/api/client'
 import { useToastStore } from '@/stores/toast'
 import { formatShanghaiDateTime, triggerBrowserDownload } from '@/utils/format'
-import { Download, Ban, Search } from 'lucide-vue-next'
+import { Download, Ban, Search, TicketPlus, CheckCircle2 } from 'lucide-vue-next'
+
+interface PoolSummary {
+  ticket_min: number
+  ticket_max: number
+  ticket_width: number
+  total_capacity: number
+  issued_ticket_count: number
+  available_ticket_count: number
+  valid_tickets_count: number
+  revoked_tickets_count: number
+}
+
+interface ManualIssueResult {
+  user: { id: string; name: string; student_id: string; email: string }
+  created_new_user: boolean
+  mail_queued: boolean
+  count: number
+  ticket_nos: string[]
+  pool_summary: PoolSummary
+}
 
 interface AdminTicketItem {
   id: string
@@ -28,11 +48,27 @@ const keyword = ref('')
 const items = ref<AdminTicketItem[]>([])
 const total = ref(0)
 const pageSize = 20
+const poolSummary = ref<PoolSummary | null>(null)
 
 const revokeTarget = ref<AdminTicketItem | null>(null)
 const revokeReason = ref('')
 const revokeConfirmCheck = ref(false)
 const revoking = ref(false)
+
+const showManualModal = ref(false)
+const manualName = ref('')
+const manualStudentId = ref('')
+const manualEmail = ref('')
+const manualCount = ref(1)
+const manualReason = ref('管理员手动分配余票')
+const manualSendMail = ref(true)
+const issuing = ref(false)
+const lastIssuedResult = ref<ManualIssueResult | null>(null)
+
+const maxManualCount = computed(() => {
+  const avail = poolSummary.value?.available_ticket_count ?? 50
+  return Math.max(1, Math.min(50, avail))
+})
 
 async function loadTickets() {
   loading.value = true
@@ -40,6 +76,7 @@ async function loadTickets() {
     const res = await apiRequest<{
       items: AdminTicketItem[]
       total: number
+      pool_summary?: PoolSummary
     }>('/admin/tickets', {
       scope: 'admin',
       params: {
@@ -52,10 +89,69 @@ async function loadTickets() {
     })
     items.value = res.items
     total.value = res.total
+    if (res.pool_summary) {
+      poolSummary.value = res.pool_summary
+    }
   } catch (err) {
     toast.error(err instanceof HttpApiError ? err.message : '查询票据列表失败')
   } finally {
     loading.value = false
+  }
+}
+
+function openManualIssueModal() {
+  manualName.value = ''
+  manualStudentId.value = ''
+  manualEmail.value = ''
+  manualCount.value = 1
+  manualReason.value = '管理员手动分配余票'
+  manualSendMail.value = true
+  showManualModal.value = true
+}
+
+async function submitManualIssue() {
+  const cleanName = manualName.value.trim()
+  const cleanSid = manualStudentId.value.trim()
+  const cleanEmail = manualEmail.value.trim()
+  const cleanReason = manualReason.value.trim()
+
+  if (!cleanName || !cleanSid || !cleanEmail) {
+    toast.error('请完整填写姓名、学号与邮箱')
+    return
+  }
+  if (manualCount.value < 1 || manualCount.value > maxManualCount.value) {
+    toast.error(`单次分配票数需在 1 至 ${maxManualCount.value} 张之间`)
+    return
+  }
+  if (cleanReason.length < 2) {
+    toast.error('请填写至少 2 个字的分配原因')
+    return
+  }
+
+  issuing.value = true
+  try {
+    const res = await apiRequest<ManualIssueResult>('/admin/tickets/manual-issue', {
+      method: 'POST',
+      scope: 'admin',
+      body: {
+        name: cleanName,
+        student_id: cleanSid,
+        email: cleanEmail,
+        count: Number(manualCount.value),
+        send_mail: manualSendMail.value,
+        reason: cleanReason,
+      },
+    })
+    lastIssuedResult.value = res
+    poolSummary.value = res.pool_summary
+    showManualModal.value = false
+    toast.success(`已成功为 ${res.user.name} 分配 ${res.count} 张余票`)
+    page.value = 1
+    await loadTickets()
+  } catch (err) {
+    toast.error(err instanceof HttpApiError ? err.message : '手动分配余票失败')
+  } finally {
+    issuing.value = false
   }
 }
 
@@ -112,13 +208,98 @@ onMounted(loadTickets)
           按票号或学号追踪初始发放人与当前实际持票人；导出 Excel 仅包含有效持票人的姓名、学号与票号。
         </p>
       </div>
+      <div class="flex flex-wrap items-center gap-2.5">
+        <button
+          type="button"
+          :disabled="poolSummary !== null && poolSummary.available_ticket_count <= 0"
+          class="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-gala-crimson bg-[#FFF5F4] px-4 text-xs font-semibold text-gala-crimson hover:bg-gala-crimson hover:text-white disabled:opacity-50 transition"
+          @click="openManualIssueModal"
+        >
+          <TicketPlus class="h-4 w-4" />
+          <span>手动分配余票</span>
+        </button>
+        <button
+          type="button"
+          class="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-gala-crimson px-4 text-xs font-semibold text-white hover:bg-gala-crimsonDark"
+          @click="downloadExport"
+        >
+          <Download class="h-4 w-4" />
+          <span>导出有效持票名单 (.xlsx)</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 票池容量与余票实时统计 -->
+    <div
+      v-if="poolSummary"
+      class="grid gap-3 rounded-xl border border-gala-border bg-[#FFFDF9] p-4 shadow-panel sm:grid-cols-4"
+    >
+      <div>
+        <span class="text-xs text-gala-inkMuted">当前号段范围</span>
+        <p class="mt-1 font-mono text-sm font-bold text-gala-ink">
+          {{ String(poolSummary.ticket_min).padStart(poolSummary.ticket_width, '0') }}
+          ~
+          {{ String(poolSummary.ticket_max).padStart(poolSummary.ticket_width, '0') }}
+        </p>
+      </div>
+      <div>
+        <span class="text-xs text-gala-inkMuted">设定总票数</span>
+        <p class="mt-1 font-mono text-xl font-bold text-gala-ink tabular-nums">
+          {{ poolSummary.total_capacity }} <span class="text-xs font-sans font-normal text-gala-inkMuted">张</span>
+        </p>
+      </div>
+      <div>
+        <span class="text-xs text-gala-inkMuted">已发放票数</span>
+        <p class="mt-1 font-mono text-xl font-bold text-gala-crimson tabular-nums">
+          {{ poolSummary.issued_ticket_count }}
+          <span class="text-xs font-sans font-normal text-gala-inkMuted">
+            （有效 {{ poolSummary.valid_tickets_count }} / 撤销 {{ poolSummary.revoked_tickets_count }}）
+          </span>
+        </p>
+      </div>
+      <div>
+        <span class="text-xs text-emerald-900">剩余可分配余票</span>
+        <p class="mt-1 font-mono text-xl font-bold text-emerald-700 tabular-nums">
+          {{ poolSummary.available_ticket_count }} <span class="text-xs font-sans font-normal text-emerald-900/75">张</span>
+        </p>
+      </div>
+    </div>
+
+    <!-- 最近一次手动分配结果提示条 -->
+    <div
+      v-if="lastIssuedResult"
+      class="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/80 p-4 text-xs text-emerald-950"
+    >
+      <div class="space-y-1">
+        <p class="flex items-center gap-1.5 font-semibold">
+          <CheckCircle2 class="h-4 w-4 text-emerald-700" />
+          <span>
+            已为 {{ lastIssuedResult.user.name }}（{{ lastIssuedResult.user.student_id }}）手动分配
+            {{ lastIssuedResult.count }} 张余票
+          </span>
+        </p>
+        <p class="font-mono text-emerald-900">
+          分配票号：{{ lastIssuedResult.ticket_nos.map((no) => `NO.${no}`).join('、') }}
+        </p>
+        <p class="text-emerald-800/90">
+          <template v-if="lastIssuedResult.created_new_user">
+            已自动创建学生账号（{{ lastIssuedResult.user.email }}），{{
+              lastIssuedResult.mail_queued
+                ? '登录凭证邮件已加入发送队列。'
+                : '登录凭证邮件已保存为草稿，请前往「凭证邮件分发」手动发送。'
+            }}
+          </template>
+          <template v-else>
+            该学号已有账号，新分配的票号已直接追加到其账户下，原登录凭证保持不变。
+          </template>
+        </p>
+      </div>
       <button
         type="button"
-        class="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-gala-crimson px-4 text-xs font-semibold text-white hover:bg-gala-crimsonDark"
-        @click="downloadExport"
+        class="text-xs font-semibold text-emerald-800 hover:underline"
+        @click="lastIssuedResult = null"
       >
-        <Download class="h-4 w-4" />
-        <span>导出有效持票名单 (.xlsx)</span>
+        关闭提示
       </button>
     </div>
 
@@ -245,6 +426,134 @@ onMounted(loadTickets)
         </div>
       </div>
     </section>
+
+    <!-- 手动分配余票弹窗 -->
+    <div
+      v-if="showManualModal"
+      class="fixed inset-0 z-40 flex items-center justify-center bg-black/50 p-4"
+      role="dialog"
+      aria-modal="true"
+    >
+      <form
+        class="w-full max-w-md rounded-2xl border border-gala-border bg-[#FFFDF9] p-6 shadow-ticket space-y-4"
+        @submit.prevent="submitManualIssue"
+      >
+        <div>
+          <h3 class="text-lg font-bold text-gala-ink">手动分配余票</h3>
+          <p class="mt-1 text-xs leading-relaxed text-gala-inkMuted">
+            从当前剩余票池（剩余
+            <strong class="font-mono text-emerald-700">{{ poolSummary?.available_ticket_count ?? 0 }}</strong>
+            张）中随机抽取不重复票号，发放给指定学生。支持给已有账号追加多张余票。
+          </p>
+        </div>
+
+        <div class="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label class="block text-xs font-medium text-gala-ink">姓名</label>
+            <input
+              v-model="manualName"
+              type="text"
+              required
+              maxlength="64"
+              placeholder="例如：张三"
+              class="mt-1 block min-h-[40px] w-full rounded-lg border border-gala-border bg-white px-3 text-xs"
+            />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-gala-ink">学号</label>
+            <input
+              v-model="manualStudentId"
+              type="text"
+              required
+              maxlength="32"
+              placeholder="例如：20230001"
+              class="mt-1 block min-h-[40px] w-full rounded-lg border border-gala-border bg-white px-3 font-mono text-xs"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-gala-ink">邮箱</label>
+          <input
+            v-model="manualEmail"
+            type="email"
+            required
+            placeholder="例如：student@example.com（已有账号保持原邮箱与密码不变）"
+            class="mt-1 block min-h-[40px] w-full rounded-lg border border-gala-border bg-white px-3 font-mono text-xs"
+          />
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-gala-ink">
+            分配数量（1 ~ {{ maxManualCount }} 张）
+          </label>
+          <div class="mt-1 flex items-center gap-2">
+            <input
+              v-model.number="manualCount"
+              type="number"
+              min="1"
+              :max="maxManualCount"
+              required
+              class="block min-h-[40px] w-28 rounded-lg border border-gala-border bg-white px-3 font-mono text-sm font-bold text-gala-crimson"
+            />
+            <div class="flex flex-wrap gap-1.5">
+              <button
+                v-for="preset in [1, 2, 5, 10].filter((n) => n <= maxManualCount)"
+                :key="preset"
+                type="button"
+                class="rounded-md border px-2.5 py-1 text-xs font-medium transition"
+                :class="
+                  manualCount === preset
+                    ? 'border-gala-crimson bg-gala-crimson text-white'
+                    : 'border-gala-border bg-white text-gala-ink hover:bg-gala-paperWarm'
+                "
+                @click="manualCount = preset"
+              >
+                {{ preset }} 张
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-gala-ink">分配原因（记入审计日志）</label>
+          <input
+            v-model="manualReason"
+            type="text"
+            required
+            maxlength="255"
+            placeholder="例如：余票补发、演职人员/特邀观众增票"
+            class="mt-1 block min-h-[40px] w-full rounded-lg border border-gala-border bg-white px-3 text-xs"
+          />
+        </div>
+
+        <label class="flex items-start gap-2 text-xs text-gala-ink">
+          <input
+            v-model="manualSendMail"
+            type="checkbox"
+            class="mt-0.5 h-4 w-4 rounded text-gala-crimson"
+          />
+          <span>若为首次创建的新账号，立即发送登录凭证邮件（取消勾选则仅保存为待发草稿）</span>
+        </label>
+
+        <div class="flex justify-end gap-3 pt-2">
+          <button
+            type="button"
+            class="min-h-[40px] rounded-lg border border-gala-border px-4 text-xs font-semibold"
+            @click="showManualModal = false"
+          >
+            取消
+          </button>
+          <button
+            type="submit"
+            :disabled="issuing"
+            class="min-h-[40px] rounded-lg bg-gala-crimson px-5 text-xs font-semibold text-white hover:bg-gala-crimsonDark disabled:opacity-60"
+          >
+            {{ issuing ? '正在随机分配…' : `确认分配 ${manualCount} 张余票` }}
+          </button>
+        </div>
+      </form>
+    </div>
 
     <!-- 撤销异常票弹窗 -->
     <div

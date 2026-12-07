@@ -9,7 +9,11 @@ from app.core.response import ok
 from app.db.models import Admin
 from app.db.session import get_db
 from app.modules.admin import service
-from app.modules.admin.schemas import ResetCredentialRequest, RevokeTicketRequest
+from app.modules.admin.schemas import (
+    ManualIssueTicketsRequest,
+    ResetCredentialRequest,
+    RevokeTicketRequest,
+)
 from app.modules.auth.dependencies import get_current_admin, get_current_admin_with_csrf
 
 router = APIRouter()
@@ -71,6 +75,26 @@ def admin_list_tickets(
             status=status,
             keyword=keyword,
             transferred_only=transferred_only,
+        )
+    )
+
+
+@router.post("/tickets/manual-issue")
+def admin_manual_issue_tickets(
+    body: ManualIssueTicketsRequest,
+    admin: Admin = Depends(get_current_admin_with_csrf),
+    db: Session = Depends(get_db),
+) -> dict:
+    return ok(
+        service.manual_issue_tickets(
+            db,
+            admin=admin,
+            name=body.name,
+            student_id=body.student_id,
+            email=str(body.email),
+            count=body.count,
+            send_mail=body.send_mail,
+            reason=body.reason,
         )
     )
 

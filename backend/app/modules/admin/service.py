@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import secrets
 import uuid
 from typing import Any
 from urllib.parse import quote
@@ -13,9 +14,13 @@ from sqlalchemy.orm import Session, aliased
 
 from app.core.audit import record_audit
 from app.core.exceptions import bad_input, conflict, not_found
-from app.core.security import generate_student_credential, hash_secret
+from app.core.security import (
+    generate_student_credential,
+    hash_secret,
+    validate_safe_person_field,
+)
 from app.db.base import utcnow
-from app.db.models import Admin, AuditLog, Ticket, Transfer, User
+from app.db.models import Admin, AuditLog, EventConfig, Ticket, Transfer, User
 from app.modules.auth.service import revoke_user_sessions
 from app.modules.events.service import (
     ensure_event_config,
@@ -26,6 +31,46 @@ from app.modules.mail.service import create_credential_mail_job, get_mail_summar
 from app.modules.tickets.service import settle_expired_transfers_for_event
 
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
+_SYS_RANDOM = secrets.SystemRandom()
+
+
+def _build_pool_summary(db: Session, event: EventConfig) -> dict[str, Any]:
+    total_capacity = max(0, event.ticket_max - event.ticket_min + 1)
+    issued_ticket_count = int(
+        db.execute(
+            select(func.count()).select_from(Ticket).where(Ticket.event_id == event.id)
+        ).scalar_one()
+        or 0
+    )
+    valid_tickets_count = int(
+        db.execute(
+            select(func.count())
+            .select_from(Ticket)
+            .where(
+                Ticket.event_id == event.id,
+                Ticket.status.in_(["ACTIVE", "PENDING_TRANSFER"]),
+            )
+        ).scalar_one()
+        or 0
+    )
+    revoked_tickets_count = int(
+        db.execute(
+            select(func.count())
+            .select_from(Ticket)
+            .where(Ticket.event_id == event.id, Ticket.status == "REVOKED")
+        ).scalar_one()
+        or 0
+    )
+    return {
+        "ticket_min": event.ticket_min,
+        "ticket_max": event.ticket_max,
+        "ticket_width": event.ticket_width,
+        "total_capacity": total_capacity,
+        "issued_ticket_count": issued_ticket_count,
+        "available_ticket_count": max(0, total_capacity - issued_ticket_count),
+        "valid_tickets_count": valid_tickets_count,
+        "revoked_tickets_count": revoked_tickets_count,
+    }
 
 
 def _safe_excel_text(value: str) -> str:
@@ -324,6 +369,139 @@ def list_admin_tickets(
         "total": total,
         "page": page,
         "page_size": page_size,
+        "pool_summary": _build_pool_summary(db, event),
+    }
+
+
+def manual_issue_tickets(
+    db: Session,
+    *,
+    admin: Admin,
+    name: str,
+    student_id: str,
+    email: str,
+    count: int,
+    send_mail: bool = True,
+    reason: str = "管理员手动分配余票",
+) -> dict[str, Any]:
+    """管理员从剩余票池中为指定姓名+学号+邮箱手动分配可选数量的票号。"""
+    try:
+        clean_name = validate_safe_person_field(name, "姓名", max_len=64)
+        clean_sid = validate_safe_person_field(student_id, "学号", max_len=32)
+    except ValueError as exc:
+        raise bad_input(str(exc)) from exc
+
+    clean_email = email.strip().lower()
+    clean_reason = reason.strip()
+    if len(clean_reason) < 2:
+        raise bad_input("请填写至少 2 个字的分配原因")
+    if count < 1 or count > 50:
+        raise bad_input("单次手动分配数量需在 1 至 50 张之间")
+
+    # 按固定顺序加锁：先锁 event_config，再锁目标用户（如存在）
+    event = ensure_event_config(db, for_update=True)
+    used_ticket_nos = set(
+        db.execute(select(Ticket.ticket_no).where(Ticket.event_id == event.id)).scalars().all()
+    )
+    candidate_pool = [
+        f"{num:0{event.ticket_width}d}"
+        for num in range(event.ticket_min, event.ticket_max + 1)
+        if f"{num:0{event.ticket_width}d}" not in used_ticket_nos
+    ]
+    if len(candidate_pool) < count:
+        raise conflict(
+            f"当前剩余余票不足（需要 {count} 张，当前仅剩 {len(candidate_pool)} 张）",
+            code="INSUFFICIENT_TICKET_POOL",
+        )
+
+    user = db.execute(
+        select(User).where(User.student_id == clean_sid).with_for_update()
+    ).scalar_one_or_none()
+
+    created_new_user = False
+    mail_queued = False
+    mail_job_id: str | None = None
+
+    if user is not None:
+        if user.name != clean_name:
+            raise conflict(
+                f"该学号在系统中已存在账号且登记姓名不一致（系统记录为 {user.name}）",
+                code="USER_NAME_MISMATCH",
+            )
+    else:
+        plain_cred = generate_student_credential()
+        user = User(
+            name=clean_name,
+            student_id=clean_sid,
+            email=clean_email,
+            credential_hash=hash_secret(plain_cred),
+            credential_version=1,
+            status="ACTIVE",
+        )
+        db.add(user)
+        db.flush()
+        created_new_user = True
+
+        job = create_credential_mail_job(
+            db,
+            user=user,
+            event=event,
+            plain_credential=plain_cred,
+            kind="INITIAL_CREDENTIAL",
+            immediate_queue=send_mail,
+        )
+        db.flush()
+        mail_queued = bool(send_mail)
+        mail_job_id = str(job.id)
+
+    assigned_numbers = sorted(_SYS_RANDOM.sample(candidate_pool, count))
+    for ticket_no in assigned_numbers:
+        db.add(
+            Ticket(
+                event_id=event.id,
+                ticket_no=ticket_no,
+                initial_owner_id=user.id,
+                owner_id=user.id,
+                status="ACTIVE",
+                revision=1,
+                import_batch_id=None,
+            )
+        )
+    db.flush()
+
+    record_audit(
+        db,
+        actor_type="ADMIN",
+        actor_id=str(admin.id),
+        action="ADMIN_MANUAL_TICKETS_ISSUED",
+        entity_type="user",
+        entity_id=str(user.id),
+        metadata={
+            "name": user.name,
+            "student_id": user.student_id,
+            "email": user.email,
+            "count": len(assigned_numbers),
+            "ticket_nos": assigned_numbers,
+            "created_new_user": created_new_user,
+            "mail_queued": mail_queued,
+            "mail_job_id": mail_job_id,
+            "reason": clean_reason,
+        },
+    )
+    db.commit()
+
+    return {
+        "user": {
+            "id": str(user.id),
+            "name": user.name,
+            "student_id": user.student_id,
+            "email": user.email,
+        },
+        "created_new_user": created_new_user,
+        "mail_queued": mail_queued,
+        "count": len(assigned_numbers),
+        "ticket_nos": assigned_numbers,
+        "pool_summary": _build_pool_summary(db, event),
     }
 
 

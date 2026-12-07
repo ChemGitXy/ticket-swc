@@ -166,3 +166,126 @@ def test_mail_template_plain_credential_and_readable_time():
     assert "TestCred_AbCdEfGh123456" in html_body
     assert "2026年12月27日 18:30" in html_body
 
+
+def test_admin_manual_issue_leftover_tickets_and_pool_summary(app):
+    admin = TestClient(app)
+    csrf = login_as_admin(admin)
+    csrf_headers = {"X-CSRF-Token": csrf}
+
+    # 先将号段设为小容量 1~6（共 6 张），便于验证余票统计与超额拦截
+    ev_resp = admin.patch(
+        "/api/v1/admin/event",
+        json={"ticket_min": 1, "ticket_max": 6, "ticket_width": 4},
+        headers=csrf_headers,
+    )
+    assert ev_resp.status_code == 200
+
+    # 1. 列表接口自带 pool_summary
+    tk_list0 = admin.get("/api/v1/admin/tickets").json()["data"]
+    assert tk_list0["pool_summary"]["total_capacity"] == 6
+    assert tk_list0["pool_summary"]["issued_ticket_count"] == 0
+    assert tk_list0["pool_summary"]["available_ticket_count"] == 6
+
+    # 2. 缺少 CSRF 头应被拒绝
+    no_csrf = admin.post(
+        "/api/v1/admin/tickets/manual-issue",
+        json={
+            "name": "余票新同学",
+            "student_id": "00239999",
+            "email": "leftover@example.com",
+            "count": 1,
+        },
+    )
+    assert no_csrf.status_code == 403
+
+    # 3. 给新账号一次分配 3 张余票（保留前导零，且立即入队登录凭证邮件）
+    r1 = admin.post(
+        "/api/v1/admin/tickets/manual-issue",
+        json={
+            "name": "余票新同学",
+            "student_id": "00239999",
+            "email": "leftover@example.com",
+            "count": 3,
+            "send_mail": True,
+            "reason": "余票补发测试",
+        },
+        headers=csrf_headers,
+    )
+    assert r1.status_code == 200, r1.text
+    d1 = r1.json()["data"]
+    assert d1["created_new_user"] is True
+    assert d1["mail_queued"] is True
+    assert d1["count"] == 3
+    assert len(set(d1["ticket_nos"])) == 3
+    assert d1["user"]["student_id"] == "00239999"
+    assert d1["pool_summary"]["issued_ticket_count"] == 3
+    assert d1["pool_summary"]["available_ticket_count"] == 3
+
+    # 4. 给同一学号再追加 2 张余票（允许一人多张，不重置凭证、不重复发初始邮件）
+    r2 = admin.post(
+        "/api/v1/admin/tickets/manual-issue",
+        json={
+            "name": "余票新同学",
+            "student_id": "00239999",
+            "email": "leftover@example.com",
+            "count": 2,
+            "send_mail": True,
+            "reason": "再次追加余票",
+        },
+        headers=csrf_headers,
+    )
+    assert r2.status_code == 200, r2.text
+    d2 = r2.json()["data"]
+    assert d2["created_new_user"] is False
+    assert d2["mail_queued"] is False
+    assert d2["count"] == 2
+    assert len(set(d1["ticket_nos"]) | set(d2["ticket_nos"])) == 5
+    assert d2["pool_summary"]["issued_ticket_count"] == 5
+    assert d2["pool_summary"]["available_ticket_count"] == 1
+
+    # 5. 同化学号但姓名不一致应被拦截
+    r_mismatch = admin.post(
+        "/api/v1/admin/tickets/manual-issue",
+        json={
+            "name": "错误姓名",
+            "student_id": "00239999",
+            "email": "leftover@example.com",
+            "count": 1,
+        },
+        headers=csrf_headers,
+    )
+    assert r_mismatch.status_code == 409
+    assert r_mismatch.json()["code"] == "USER_NAME_MISMATCH"
+
+    # 6. 超出当前剩余余票（剩 1 张却要 2 张）应被拦截
+    r_over = admin.post(
+        "/api/v1/admin/tickets/manual-issue",
+        json={
+            "name": "另一位同学",
+            "student_id": "20238888",
+            "email": "other@example.com",
+            "count": 2,
+        },
+        headers=csrf_headers,
+    )
+    assert r_over.status_code == 409
+    assert r_over.json()["code"] == "INSUFFICIENT_TICKET_POOL"
+
+    # 7. Excel 批量导入仍不允许给已发过票的学号重复导入
+    xlsx_dup = make_excel_bytes([["余票新同学", "00239999", "leftover@example.com"]])
+    up_dup = admin.post(
+        "/api/v1/admin/imports",
+        files={
+            "file": (
+                "dup.xlsx",
+                xlsx_dup,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+        headers=csrf_headers,
+    )
+    assert up_dup.status_code == 200
+    assert up_dup.json()["data"]["can_commit"] is False
+    assert up_dup.json()["data"]["error_count"] == 1
+
+

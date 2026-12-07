@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { apiRequest, HttpApiError } from '@/api/client'
 import { useToastStore } from '@/stores/toast'
 import type { AdminEventInfo } from '@/types/api'
 import { formatShanghaiDateTime, triggerBrowserDownload } from '@/utils/format'
-import { Download, RefreshCw, ArrowRight } from 'lucide-vue-next'
+import { Download, RefreshCw, ArrowRight, TicketPlus } from 'lucide-vue-next'
 
 interface DashboardData {
   imported_users_count: number
@@ -30,6 +30,15 @@ interface DashboardData {
 const toast = useToastStore()
 const loading = ref(true)
 const stats = ref<DashboardData | null>(null)
+
+const poolIssuedPercent = computed(() => {
+  if (!stats.value || stats.value.event.total_capacity <= 0) return 0
+  return Math.min(
+    100,
+    Math.round((stats.value.event.issued_ticket_count / stats.value.event.total_capacity) * 1000) /
+      10,
+  )
+})
 
 async function loadStats() {
   loading.value = true
@@ -83,6 +92,64 @@ onMounted(loadStats)
     </div>
 
     <template v-else-if="stats">
+      <!-- 票池容量与余票发放总览 -->
+      <section class="rounded-xl border border-gala-border bg-[#FFFDF9] p-5 shadow-panel">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 class="text-base font-bold text-gala-ink">票池容量与发放进度</h3>
+            <p class="mt-0.5 text-xs text-gala-inkMuted">
+              当前号段：
+              <span class="font-mono font-semibold text-gala-ink">
+                {{ String(stats.event.ticket_min).padStart(stats.event.ticket_width, '0') }}
+                ~
+                {{ String(stats.event.ticket_max).padStart(stats.event.ticket_width, '0') }}
+              </span>
+              ，已发放占比 <span class="font-mono font-semibold text-gala-crimson">{{ poolIssuedPercent }}%</span>
+            </p>
+          </div>
+          <RouterLink
+            to="/admin/tickets"
+            class="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-gala-crimson/30 bg-[#FFF5F4] px-3.5 text-xs font-semibold text-gala-crimson hover:bg-gala-crimson hover:text-white transition"
+          >
+            <TicketPlus class="h-4 w-4" />
+            <span>手动分配余票</span>
+          </RouterLink>
+        </div>
+
+        <div class="mt-4 grid gap-3 sm:grid-cols-3">
+          <div class="rounded-lg border border-gala-border/70 bg-gala-paper/60 px-4 py-3">
+            <span class="text-xs text-gala-inkMuted">设定总票数</span>
+            <p class="mt-1 font-mono text-2xl font-bold text-gala-ink tabular-nums">
+              {{ stats.event.total_capacity }}
+              <span class="text-xs font-sans font-normal text-gala-inkMuted">张</span>
+            </p>
+          </div>
+          <div class="rounded-lg border border-gala-border/70 bg-gala-paper/60 px-4 py-3">
+            <span class="text-xs text-gala-inkMuted">已发放票数（含有效与已撤销）</span>
+            <p class="mt-1 font-mono text-2xl font-bold text-gala-crimson tabular-nums">
+              {{ stats.event.issued_ticket_count }}
+              <span class="text-xs font-sans font-normal text-gala-inkMuted">张</span>
+            </p>
+          </div>
+          <div class="rounded-lg border border-emerald-200 bg-emerald-50/70 px-4 py-3">
+            <span class="text-xs text-emerald-900">剩余可分配余票</span>
+            <p class="mt-1 font-mono text-2xl font-bold text-emerald-800 tabular-nums">
+              {{ stats.event.available_ticket_count }}
+              <span class="text-xs font-sans font-normal text-emerald-900/80">张</span>
+            </p>
+          </div>
+        </div>
+
+        <div class="mt-3.5">
+          <div class="h-2.5 w-full overflow-hidden rounded-full bg-stone-200">
+            <div
+              class="h-full rounded-full bg-gala-crimson transition-all duration-300"
+              :style="{ width: `${poolIssuedPercent}%` }"
+            />
+          </div>
+        </div>
+      </section>
+
       <!-- 核心五项指标 -->
       <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <div class="rounded-xl border border-gala-border bg-[#FFFDF9] p-4 shadow-panel">

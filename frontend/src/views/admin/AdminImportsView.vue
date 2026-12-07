@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import { apiRequest, HttpApiError } from '@/api/client'
 import { useToastStore } from '@/stores/toast'
+import type { AdminEventInfo } from '@/types/api'
 import { formatShanghaiDateTime, triggerBrowserDownload } from '@/utils/format'
 import { Download, UploadCloud, CheckCircle2, AlertCircle, FileSpreadsheet } from 'lucide-vue-next'
 
@@ -50,6 +51,17 @@ const committing = ref(false)
 const onlyErrors = ref(false)
 const currentBatch = ref<BatchDetail | null>(null)
 const historyBatches = ref<BatchSummary[]>([])
+const eventPool = ref<AdminEventInfo | null>(null)
+
+async function loadEventPool() {
+  try {
+    eventPool.value = await apiRequest<AdminEventInfo>('/admin/event', {
+      scope: 'admin',
+    })
+  } catch {
+    // ignore
+  }
+}
 
 async function loadHistory() {
   try {
@@ -120,7 +132,7 @@ async function handleCommit() {
         : `成功随机分配 ${res.issued_count} 张电子票！请前往「凭证邮件分发」确认批量发信`
     )
     await inspectBatch(currentBatch.value.id)
-    await loadHistory()
+    await Promise.all([loadHistory(), loadEventPool()])
   } catch (err) {
     toast.error(err instanceof HttpApiError ? err.message : '确认发票失败')
   } finally {
@@ -138,7 +150,10 @@ function downloadTemplate() {
   triggerBrowserDownload('/api/v1/admin/imports/template')
 }
 
-onMounted(loadHistory)
+onMounted(() => {
+  loadHistory()
+  loadEventPool()
+})
 </script>
 
 <template>
@@ -158,6 +173,39 @@ onMounted(loadHistory)
         <Download class="h-4 w-4 text-gala-crimson" />
         <span>下载标准 Excel 导入模板</span>
       </button>
+    </div>
+
+    <!-- 票池容量概览条 -->
+    <div
+      v-if="eventPool"
+      class="grid gap-3 rounded-xl border border-gala-border bg-[#FFFDF9] p-4 shadow-panel sm:grid-cols-4"
+    >
+      <div>
+        <span class="text-xs text-gala-inkMuted">当前设定号段</span>
+        <p class="mt-1 font-mono text-sm font-bold text-gala-ink">
+          {{ String(eventPool.ticket_min).padStart(eventPool.ticket_width, '0') }}
+          ~
+          {{ String(eventPool.ticket_max).padStart(eventPool.ticket_width, '0') }}
+        </p>
+      </div>
+      <div>
+        <span class="text-xs text-gala-inkMuted">设定总票数</span>
+        <p class="mt-1 font-mono text-xl font-bold text-gala-ink tabular-nums">
+          {{ eventPool.total_capacity }} <span class="text-xs font-sans font-normal text-gala-inkMuted">张</span>
+        </p>
+      </div>
+      <div>
+        <span class="text-xs text-gala-inkMuted">已发放票数</span>
+        <p class="mt-1 font-mono text-xl font-bold text-gala-crimson tabular-nums">
+          {{ eventPool.issued_ticket_count }} <span class="text-xs font-sans font-normal text-gala-inkMuted">张</span>
+        </p>
+      </div>
+      <div>
+        <span class="text-xs text-emerald-900">剩余可分配余票</span>
+        <p class="mt-1 font-mono text-xl font-bold text-emerald-700 tabular-nums">
+          {{ eventPool.available_ticket_count }} <span class="text-xs font-sans font-normal text-emerald-900/75">张</span>
+        </p>
+      </div>
     </div>
 
     <!-- 上传面板 -->
