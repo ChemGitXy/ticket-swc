@@ -86,7 +86,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 1G
+          memory: 2G
 
   worker:
     image: event-ticket-api:1.0.0

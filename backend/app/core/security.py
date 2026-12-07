@@ -5,6 +5,7 @@ import hmac
 import json
 import re
 import secrets
+import threading
 from typing import Any
 
 from argon2 import PasswordHasher
@@ -13,20 +14,24 @@ from cryptography.fernet import Fernet, InvalidToken
 
 from app.core.config import get_settings
 
-_ph = PasswordHasher(time_cost=2, memory_cost=65536, parallelism=2)
+# OWASP Argon2id 推荐基线（19 MiB / t=2 / p=1）+ 每工作进程有界并发信号量，防止集中登录高峰触发容器 OOM
+_ph = PasswordHasher(time_cost=2, memory_cost=19456, parallelism=1)
+_ARGON2_SEM = threading.BoundedSemaphore(3)
 
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def hash_secret(plain: str) -> str:
-    return _ph.hash(plain)
+    with _ARGON2_SEM:
+        return _ph.hash(plain)
 
 
 def verify_secret(plain: str, hashed: str) -> bool:
     if not plain or not hashed:
         return False
     try:
-        return _ph.verify(hashed, plain)
+        with _ARGON2_SEM:
+            return _ph.verify(hashed, plain)
     except (VerifyMismatchError, VerificationError, InvalidHashError):
         return False
 
