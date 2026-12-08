@@ -463,13 +463,23 @@ async function submitVerify(body: { payload?: string; student_id?: string; ticke
 
   stats.value = res.data.stats
   const tk = res.data.ticket
+  // 若后端未返回票据对象，尝试从扫码或手动输入中提取票号以便失败横幅突出展示
+  let fallbackTno = (body.ticket_no || '').trim()
+  if (!fallbackTno && body.payload) {
+    const parts = body.payload.replace(/，/g, ',').split(',')
+    if (parts.length >= 2) {
+      fallbackTno = parts[parts.length - 1].trim()
+    }
+  }
+  const displayNo = tk?.ticket_no ? `NO.${tk.ticket_no}` : fallbackTno ? `NO.${fallbackTno}` : ''
+
   switch (res.data.result) {
     case 'success':
       showBanner(
         'ok',
-        '核验成功 · 准予入场',
+        `核验成功：${displayNo || '准予入场'}`,
         tk
-          ? `姓名 ${tk.name} ｜ 学号 ${tk.student_id} ｜ 票号 NO.${tk.ticket_no} ｜ ${tk.checked_in_by} ${formatShanghaiDateTime(tk.checked_in_at)}`
+          ? `${tk.name} ｜ ${tk.student_id} ｜ ${formatShanghaiDateTime(tk.checked_in_at)}`
           : res.data.message,
         8000,
       )
@@ -489,9 +499,9 @@ async function submitVerify(body: { payload?: string; student_id?: string; ticke
     case 'already_checked_in':
       showBanner(
         'err',
-        '核验失败：已签到，请勿重复入场',
+        `重复入场：${displayNo || '已签到'}`,
         tk
-          ? `票号 NO.${tk.ticket_no}（${tk.name}）已于 ${formatShanghaiDateTime(tk.checked_in_at)} 由 ${tk.checked_in_by || '未知入口'} 核验入场`
+          ? `${tk.name} ｜ ${tk.student_id} ｜ 首次检票 ${formatShanghaiDateTime(tk.checked_in_at)}（${tk.checked_in_by || '未知入口'}）`
           : res.data.message,
         10000,
       )
@@ -499,19 +509,26 @@ async function submitVerify(body: { payload?: string; student_id?: string; ticke
     case 'already_processed':
       showBanner(
         'warn',
-        '该请求已处理',
+        `请求已处理：${displayNo || '请勿重复提交'}`,
         tk
-          ? `原核验时间：${formatShanghaiDateTime(tk.checked_in_at)} ｜ 检票员：${tk.checked_in_by}`
+          ? `${tk.name} ｜ ${tk.student_id} ｜ ${formatShanghaiDateTime(tk.checked_in_at)}（${tk.checked_in_by || '未知入口'}）`
           : res.data.message,
         8000,
       )
       break
     case 'checkin_disabled':
       checkinEnabled.value = false
-      showBanner('err', '核验失败：现场检票已关闭', res.data.message, 10000)
+      showBanner('err', '现场检票已关闭', res.data.message, 10000)
       break
     default:
-      showBanner('err', `核验失败：${res.data.message}`, '请核对学生出示的正式电子票后再试。', 10000)
+      showBanner(
+        'err',
+        displayNo ? `核验失败：${displayNo}` : '核验失败',
+        tk
+          ? `${res.data.message} ｜ ${tk.name} ｜ ${tk.student_id}`
+          : res.data.message,
+        10000,
+      )
       break
   }
   focusScanInput()
