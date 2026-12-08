@@ -319,7 +319,6 @@ onMounted(fetchDetail)
             :src="detail.qr_url"
             :alt="`检票二维码 NO.${detail.ticket_no}`"
             class="h-72 w-72 max-h-[76vw] max-w-[76vw] object-contain"
-            style="image-rendering: pixelated;"
           />
           <p class="mt-3 text-sm font-semibold text-gala-ink">
             {{ detail.owner_name_masked }}（{{ detail.owner_student_id_masked }}）

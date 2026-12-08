@@ -59,21 +59,39 @@ def build_qr_payload(_name: str, student_id: str, ticket_no: str) -> str:
 
 
 def _render_qr_image(qr_text: str, target_size: int) -> Image.Image:
-    """生成严格整数像素宽度的纯黑纯白高对比度二维码，消除非整数缩放造成的识别迟钝。"""
-    qr = qrcode.QRCode(
+    """生成至少 Version 2 (25×25 含右下角定位校正点) 且中纠错 (M/15%) 的整数像素二维码，兼容各类扫码枪与扫码盒。"""
+    probe = qrcode.QRCode(
         version=None,
-        error_correction=qrcode.constants.ERROR_CORRECT_L,
+        error_correction=qrcode.constants.ERROR_CORRECT_M,
         box_size=1,
         border=0,
     )
-    qr.add_data(qr_text.encode("utf-8"))
-    qr.make(fit=True)
-    modules_count = len(qr.get_matrix())
-    # 四周保留至少 4 个模块的纯白静区，按目标尺寸向下取整求严格等宽模块像素
+    probe.add_data(qr_text)
+    probe.make(fit=True)
+    # 强制至少使用 Version 2 (25×25)，确保包含右下角定位校正点（与微信付款码规格一致，避免扫码盒拒识 Version 1）
+    target_version = max(2, int(probe.version or 2))
+
+    qr_check = qrcode.QRCode(
+        version=target_version,
+        error_correction=qrcode.constants.ERROR_CORRECT_M,
+        box_size=1,
+        border=0,
+    )
+    qr_check.add_data(qr_text)
+    qr_check.make(fit=False)
+    modules_count = len(qr_check.get_matrix())
+
     total_modules = modules_count + 8
     box_size = max(1, target_size // total_modules)
-    qr.box_size = box_size
-    qr.border = 4
+
+    qr = qrcode.QRCode(
+        version=target_version,
+        error_correction=qrcode.constants.ERROR_CORRECT_M,
+        box_size=box_size,
+        border=4,
+    )
+    qr.add_data(qr_text)
+    qr.make(fit=False)
     raw_img = qr.make_image(fill_color="#000000", back_color="#FFFFFF").convert("RGB")
     canvas = Image.new("RGB", (target_size, target_size), "#FFFFFF")
     offset_x = (target_size - raw_img.width) // 2
@@ -425,7 +443,7 @@ def get_or_render_ticket_png(
     settings = get_settings()
     qr_flag = 1 if show_qr_code else 0
     chk_flag = 1 if ticket.checked_in else 0
-    raw_key = f"{ticket.id}:rev={ticket.revision}:tpl={event.template_version}:owner={owner.id}:qr={qr_flag}:chk={chk_flag}:v3"
+    raw_key = f"{ticket.id}:rev={ticket.revision}:tpl={event.template_version}:owner={owner.id}:qr={qr_flag}:chk={chk_flag}:v4"
     digest = hmac.new(
         settings.session_secret.encode("utf-8"),
         raw_key.encode("utf-8"),
