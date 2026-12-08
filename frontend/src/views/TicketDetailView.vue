@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import MobileFrame from '@/components/MobileFrame.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { apiRequest, HttpApiError } from '@/api/client'
 import { useToastStore } from '@/stores/toast'
-import type { TicketDetail } from '@/types/api'
+import type { TicketDetail, TicketListItem } from '@/types/api'
 import { formatShanghaiDateTime, isWeChatBrowser } from '@/utils/format'
 import {
   Download,
@@ -17,6 +17,10 @@ import {
   RefreshCw,
   Clock,
   QrCode,
+  ChevronLeft,
+  ChevronRight,
+  ChevronDown,
+  CheckCircle2,
 } from 'lucide-vue-next'
 
 const route = useRoute()
@@ -25,6 +29,7 @@ const toast = useToastStore()
 
 const ticketId = computed(() => String(route.params.id || ''))
 const detail = ref<TicketDetail | null>(null)
+const siblingTickets = ref<TicketListItem[]>([])
 const loading = ref(true)
 const errorMsg = ref('')
 const imageLoaded = ref(false)
@@ -34,17 +39,155 @@ const showCancelConfirm = ref(false)
 const cancelling = ref(false)
 const inWeChat = isWeChatBrowser()
 
-async function fetchDetail() {
-  loading.value = true
+let pollTimer: ReturnType<typeof setTimeout> | null = null
+let isUnmounted = false
+let qrTouchStartX = 0
+let bottomTouchStartY = 0
+let startedAtBottom = false
+
+const currentIndex = computed(() =>
+  siblingTickets.value.findIndex((t) => t.id === ticketId.value),
+)
+const hasMultipleTickets = computed(() => siblingTickets.value.length > 1)
+const prevTicket = computed(() =>
+  currentIndex.value > 0 ? siblingTickets.value[currentIndex.value - 1] : null,
+)
+const nextTicket = computed(() =>
+  currentIndex.value >= 0 && currentIndex.value < siblingTickets.value.length - 1
+    ? siblingTickets.value[currentIndex.value + 1]
+    : null,
+)
+
+function stopPolling() {
+  if (pollTimer !== null) {
+    clearTimeout(pollTimer)
+    pollTimer = null
+  }
+}
+
+function shouldPoll(): boolean {
+  if (isUnmounted) return false
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false
+  const d = detail.value
+  if (!d) return false
+  if (d.status === 'REVOKED' || d.checked_in) return false
+  if (d.is_qr_available === false) return false
+  return true
+}
+
+function scheduleNextPoll() {
+  stopPolling()
+  if (!shouldPoll()) return
+  const intervalMs = showLargeQr.value ? 2500 : 3500
+  pollTimer = setTimeout(runSilentPoll, intervalMs)
+}
+
+async function runSilentPoll() {
+  pollTimer = null
+  if (!shouldPoll()) return
+  const targetId = ticketId.value
+  try {
+    const fresh = await apiRequest<TicketDetail>(`/tickets/${targetId}`, {
+      scope: 'user',
+      skipAutoRedirectOn401: true,
+    })
+    if (isUnmounted || targetId !== ticketId.value) return
+    const wasCheckedIn = Boolean(detail.value?.checked_in)
+    detail.value = fresh
+    // 同步更新多票列表里的状态
+    siblingTickets.value = siblingTickets.value.map((t) =>
+      t.id === fresh.id
+        ? { ...t, status: fresh.status, checked_in: fresh.checked_in, checked_in_at: fresh.checked_in_at }
+        : t,
+    )
+    if (!wasCheckedIn && fresh.checked_in) {
+      toast.success(`票号 NO.${fresh.ticket_no} 已完成检票入场！`)
+      stopPolling()
+      return
+    }
+  } catch {
+    // 静默忽略单次轮询网络抖动
+  }
+  scheduleNextPoll()
+}
+
+async function loadSiblingTickets() {
+  try {
+    const res = await apiRequest<{ items: TicketListItem[] }>('/tickets', {
+      scope: 'user',
+      skipAutoRedirectOn401: true,
+    })
+    siblingTickets.value = res.items
+  } catch {
+    // ignore
+  }
+}
+
+async function fetchDetail(opts: { silent?: boolean } = {}) {
+  if (!opts.silent) {
+    loading.value = true
+  }
   errorMsg.value = ''
+  imageLoaded.value = false
   try {
     detail.value = await apiRequest<TicketDetail>(`/tickets/${ticketId.value}`, {
       scope: 'user',
     })
+    scheduleNextPoll()
   } catch (err) {
     errorMsg.value = err instanceof HttpApiError ? err.message : '读取票面信息失败'
   } finally {
     loading.value = false
+  }
+}
+
+function switchToTicket(target: TicketListItem | null, opts: { keepQrOpen?: boolean } = {}) {
+  if (!target || target.id === ticketId.value) return
+  stopPolling()
+  if (!opts.keepQrOpen) {
+    showLargeQr.value = false
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+  router.replace(`/tickets/${target.id}`)
+}
+
+function handleQrTouchStart(ev: TouchEvent) {
+  qrTouchStartX = ev.touches[0]?.clientX ?? 0
+}
+
+function handleQrTouchEnd(ev: TouchEvent) {
+  if (!hasMultipleTickets.value) return
+  const endX = ev.changedTouches[0]?.clientX ?? 0
+  const dx = endX - qrTouchStartX
+  if (dx < -45 && nextTicket.value) {
+    switchToTicket(nextTicket.value, { keepQrOpen: true })
+  } else if (dx > 45 && prevTicket.value) {
+    switchToTicket(prevTicket.value, { keepQrOpen: true })
+  }
+}
+
+function handlePageTouchStart(ev: TouchEvent) {
+  if (!nextTicket.value || showLargeQr.value || showFullscreenImage.value) return
+  const scrollBottom = window.innerHeight + window.scrollY
+  const docHeight = document.documentElement.scrollHeight
+  startedAtBottom = docHeight - scrollBottom <= 24
+  bottomTouchStartY = ev.touches[0]?.clientY ?? 0
+}
+
+function handlePageTouchEnd(ev: TouchEvent) {
+  if (!startedAtBottom || !nextTicket.value || showLargeQr.value || showFullscreenImage.value) return
+  const endY = ev.changedTouches[0]?.clientY ?? 0
+  if (bottomTouchStartY - endY > 65) {
+    switchToTicket(nextTicket.value, { keepQrOpen: false })
+  }
+  startedAtBottom = false
+}
+
+function handleVisibilityChange() {
+  if (document.visibilityState === 'hidden') {
+    stopPolling()
+  } else {
+    runSilentPoll()
   }
 }
 
@@ -83,7 +226,27 @@ async function confirmCancelTransfer() {
   }
 }
 
-onMounted(fetchDetail)
+watch(ticketId, (newId, oldId) => {
+  if (newId && newId !== oldId) {
+    fetchDetail({ silent: showLargeQr.value })
+  }
+})
+
+watch(showLargeQr, () => {
+  scheduleNextPoll()
+})
+
+onMounted(() => {
+  fetchDetail()
+  loadSiblingTickets()
+  document.addEventListener('visibilitychange', handleVisibilityChange)
+})
+
+onBeforeUnmount(() => {
+  isUnmounted = true
+  stopPolling()
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
+})
 </script>
 
 <template>
@@ -108,7 +271,7 @@ onMounted(fetchDetail)
         <button
           type="button"
           class="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-gala-crimson px-4 text-xs font-semibold text-white"
-          @click="fetchDetail"
+          @click="fetchDetail()"
         >
           <RefreshCw class="h-3.5 w-3.5" />
           <span>重试</span>
@@ -116,7 +279,12 @@ onMounted(fetchDetail)
       </div>
     </div>
 
-    <div v-else-if="detail" class="space-y-4">
+    <div
+      v-else-if="detail"
+      class="space-y-4"
+      @touchstart.passive="handlePageTouchStart"
+      @touchend.passive="handlePageTouchEnd"
+    >
       <!-- 顶部票号与当前状态摘要 -->
       <div class="flex items-center justify-between rounded-xl border border-gala-border bg-[#FFFDF9] px-4 py-3">
         <div>
@@ -288,9 +456,51 @@ onMounted(fetchDetail)
           }}
         </button>
       </div>
+
+      <!-- 多张票时的底部翻页引导条 -->
+      <div
+        v-if="hasMultipleTickets"
+        class="rounded-xl border border-gala-border bg-[#FFFDF9] p-3.5 shadow-panel space-y-2.5"
+      >
+        <div class="flex items-center justify-between gap-2 text-xs">
+          <button
+            type="button"
+            :disabled="!prevTicket"
+            class="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-gala-border bg-white px-3 font-semibold text-gala-ink transition hover:bg-gala-paperWarm disabled:opacity-35"
+            @click="switchToTicket(prevTicket)"
+          >
+            <ChevronLeft class="h-4 w-4 text-gala-crimson" />
+            <span>{{ prevTicket ? `上一张 NO.${prevTicket.ticket_no}` : '已是第一张' }}</span>
+          </button>
+
+          <span class="font-mono text-[11px] font-semibold text-gala-inkMuted">
+            {{ currentIndex + 1 }} / {{ siblingTickets.length }}
+          </span>
+
+          <button
+            type="button"
+            :disabled="!nextTicket"
+            class="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-gala-border bg-white px-3 font-semibold text-gala-ink transition hover:bg-gala-paperWarm disabled:opacity-35"
+            @click="switchToTicket(nextTicket)"
+          >
+            <span>{{ nextTicket ? `下一张 NO.${nextTicket.ticket_no}` : '已是最后一张' }}</span>
+            <ChevronRight class="h-4 w-4 text-gala-crimson" />
+          </button>
+        </div>
+
+        <button
+          v-if="nextTicket"
+          type="button"
+          class="flex w-full items-center justify-center gap-1 pt-0.5 text-[11px] font-medium text-gala-inkMuted transition hover:text-gala-crimson"
+          @click="switchToTicket(nextTicket)"
+        >
+          <span>继续上滑或点击此处查看下一张电子票（NO.{{ nextTicket.ticket_no }}）</span>
+          <ChevronDown class="h-3.5 w-3.5 animate-bounce text-gala-crimson" />
+        </button>
+      </div>
     </div>
 
-    <!-- 纯白底大号检票码弹层（专供现场扫码枪秒扫） -->
+    <!-- 纯白底大号检票码弹层（专供现场扫码枪秒扫，支持多票左右切换与实时检票状态刷新） -->
     <div
       v-if="showLargeQr && detail?.qr_url"
       class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 safe-bottom"
@@ -298,35 +508,89 @@ onMounted(fetchDetail)
       aria-modal="true"
       @click.self="showLargeQr = false"
     >
-      <div class="w-full max-w-sm overflow-hidden rounded-2xl bg-white shadow-ticket">
-        <div class="flex items-center justify-between border-b border-stone-100 bg-gala-crimson px-5 py-3.5 text-white">
-          <div>
-            <p class="text-[11px] opacity-90">现场入场专用检票码</p>
-            <p class="font-mono text-lg font-bold tracking-wider">NO.{{ detail.ticket_no }}</p>
-          </div>
-          <button
-            type="button"
-            class="inline-flex h-9 w-9 items-center justify-center rounded-full bg-white/15 text-white"
-            aria-label="关闭大号检票码"
-            @click="showLargeQr = false"
+      <div
+        class="relative flex w-full max-w-md items-center justify-center gap-2"
+        @touchstart.passive="handleQrTouchStart"
+        @touchend.passive="handleQrTouchEnd"
+      >
+        <!-- 左侧切换上一张大号检票码箭头 -->
+        <button
+          v-if="hasMultipleTickets"
+          type="button"
+          :disabled="!prevTicket"
+          aria-label="上一张检票码"
+          class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/90 text-gala-ink shadow-md transition hover:bg-white disabled:opacity-25"
+          @click="switchToTicket(prevTicket, { keepQrOpen: true })"
+        >
+          <ChevronLeft class="h-5 w-5" />
+        </button>
+
+        <div class="w-full max-w-[320px] overflow-hidden rounded-2xl bg-white shadow-ticket">
+          <div
+            class="flex items-center justify-between border-b border-stone-100 px-5 py-3.5 text-white transition"
+            :class="detail.checked_in ? 'bg-emerald-600' : 'bg-gala-crimson'"
           >
-            <X class="h-5 w-5" />
-          </button>
+            <div>
+              <p class="text-[11px] opacity-90">
+                {{
+                  detail.checked_in
+                    ? '已完成检票入场'
+                    : hasMultipleTickets
+                      ? `现场入场检票码 · 第 ${currentIndex + 1} / ${siblingTickets.length} 张`
+                      : '现场入场专用检票码'
+                }}
+              </p>
+              <p class="font-mono text-lg font-bold tracking-wider">NO.{{ detail.ticket_no }}</p>
+            </div>
+            <button
+              type="button"
+              class="inline-flex h-9 w-9 items-center justify-center rounded-full bg-white/15 text-white"
+              aria-label="关闭大号检票码"
+              @click="showLargeQr = false"
+            >
+              <X class="h-5 w-5" />
+            </button>
+          </div>
+
+          <div class="flex flex-col items-center bg-white px-5 py-6">
+            <div
+              v-if="detail.checked_in"
+              class="mb-3 inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800"
+            >
+              <CheckCircle2 class="h-4 w-4 text-emerald-600" />
+              <span>已完成检票（{{ formatShanghaiDateTime(detail.checked_in_at) }}）</span>
+            </div>
+            <img
+              :src="detail.qr_url"
+              :alt="`检票二维码 NO.${detail.ticket_no}`"
+              class="h-64 w-64 max-h-[68vw] max-w-[68vw] object-contain sm:h-72 sm:w-72"
+            />
+            <p class="mt-3 text-sm font-semibold text-gala-ink">
+              {{ detail.owner_name_masked }}（{{ detail.owner_student_id_masked }}）
+            </p>
+            <p class="mt-1.5 text-center text-xs text-stone-500">
+              {{
+                detail.checked_in
+                  ? hasMultipleTickets && nextTicket
+                    ? '可点击右侧箭头继续出示下一张票的检票码'
+                    : '检票状态已自动更新，祝您观演愉快'
+                  : '请调高手机屏幕亮度，将二维码对准检票镜头'
+              }}
+            </p>
+          </div>
         </div>
 
-        <div class="flex flex-col items-center bg-white px-6 py-6">
-          <img
-            :src="detail.qr_url"
-            :alt="`检票二维码 NO.${detail.ticket_no}`"
-            class="h-72 w-72 max-h-[76vw] max-w-[76vw] object-contain"
-          />
-          <p class="mt-3 text-sm font-semibold text-gala-ink">
-            {{ detail.owner_name_masked }}（{{ detail.owner_student_id_masked }}）
-          </p>
-          <p class="mt-1.5 text-center text-xs text-stone-500">
-            请调高手机屏幕亮度，将二维码对准检票扫码口
-          </p>
-        </div>
+        <!-- 右侧切换下一张大号检票码箭头 -->
+        <button
+          v-if="hasMultipleTickets"
+          type="button"
+          :disabled="!nextTicket"
+          aria-label="下一张检票码"
+          class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/90 text-gala-ink shadow-md transition hover:bg-white disabled:opacity-25"
+          @click="switchToTicket(nextTicket, { keepQrOpen: true })"
+        >
+          <ChevronRight class="h-5 w-5" />
+        </button>
       </div>
     </div>
 
