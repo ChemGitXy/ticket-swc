@@ -59,16 +59,42 @@ def build_qr_payload(name: str, student_id: str, ticket_no: str) -> str:
 
 
 def _render_qr_image(qr_text: str, target_size: int) -> Image.Image:
+    """生成严格整数像素宽度的纯黑纯白高对比度二维码，消除非整数缩放造成的识别迟钝。"""
     qr = qrcode.QRCode(
         version=None,
-        error_correction=qrcode.constants.ERROR_CORRECT_M,
-        box_size=12,
-        border=4,
+        error_correction=qrcode.constants.ERROR_CORRECT_L,
+        box_size=1,
+        border=0,
     )
     qr.add_data(qr_text.encode("utf-8"))
     qr.make(fit=True)
-    qr_img = qr.make_image(fill_color="#000000", back_color="#FFFFFF").convert("RGB")
-    return qr_img.resize((target_size, target_size), resample=Image.Resampling.NEAREST)
+    modules_count = len(qr.get_matrix())
+    # 四周保留至少 4 个模块的纯白静区，按目标尺寸向下取整求严格等宽模块像素
+    total_modules = modules_count + 8
+    box_size = max(1, target_size // total_modules)
+    qr.box_size = box_size
+    qr.border = 4
+    raw_img = qr.make_image(fill_color="#000000", back_color="#FFFFFF").convert("RGB")
+    canvas = Image.new("RGB", (target_size, target_size), "#FFFFFF")
+    offset_x = (target_size - raw_img.width) // 2
+    offset_y = (target_size - raw_img.height) // 2
+    canvas.paste(raw_img, (offset_x, offset_y))
+    return canvas
+
+
+def render_standalone_qr_png_bytes(
+    *,
+    holder_name: str,
+    holder_student_id: str,
+    ticket_no: str,
+    size: int = 720,
+) -> bytes:
+    """渲染独立大号纯白底高清检票二维码，专供入场亮码秒扫。"""
+    qr_payload = build_qr_payload(holder_name, holder_student_id, ticket_no)
+    img = _render_qr_image(qr_payload, size)
+    out = io.BytesIO()
+    img.save(out, format="PNG", optimize=True)
+    return out.getvalue()
 
 
 def _draw_wrapped_text(
@@ -399,7 +425,7 @@ def get_or_render_ticket_png(
     settings = get_settings()
     qr_flag = 1 if show_qr_code else 0
     chk_flag = 1 if ticket.checked_in else 0
-    raw_key = f"{ticket.id}:rev={ticket.revision}:tpl={event.template_version}:owner={owner.id}:qr={qr_flag}:chk={chk_flag}"
+    raw_key = f"{ticket.id}:rev={ticket.revision}:tpl={event.template_version}:owner={owner.id}:qr={qr_flag}:chk={chk_flag}:v2"
     digest = hmac.new(
         settings.session_secret.encode("utf-8"),
         raw_key.encode("utf-8"),

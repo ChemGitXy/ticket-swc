@@ -18,7 +18,11 @@ from app.modules.events.service import (
     is_ticket_qr_available,
     serialize_public_event,
 )
-from app.modules.tickets.renderer import get_or_render_ticket_png, render_ticket_png_bytes
+from app.modules.tickets.renderer import (
+    get_or_render_ticket_png,
+    render_standalone_qr_png_bytes,
+    render_ticket_png_bytes,
+)
 
 
 def settle_expired_transfers_for_event(db: Session, event: EventConfig) -> int:
@@ -172,6 +176,11 @@ def get_user_ticket_detail(
             if ticket.status != "REVOKED"
             else None
         ),
+        "qr_url": (
+            f"/api/v1/tickets/{ticket.id}/qr?rev={ticket.revision}&chk={chk_flag}"
+            if ticket.status != "REVOKED" and qr_available
+            else None
+        ),
         "revoke_reason": ticket.revoke_reason if ticket.status == "REVOKED" else None,
         "pending_transfer": (
             {
@@ -218,6 +227,37 @@ def get_user_ticket_image_bytes(
     )
     filename = f"ticket_{ticket.ticket_no}.png"
     return png_bytes, filename
+
+
+def get_user_ticket_qr_bytes(
+    db: Session,
+    *,
+    user: User,
+    ticket_id: uuid.UUID,
+    client_ip: str,
+) -> bytes:
+    enforce_rate_limit(
+        "ticket_image",
+        f"{user.id}:{client_ip}",
+        limit=60,
+        window_seconds=60,
+        message="二维码请求过于频繁，请稍后再试",
+    )
+    event = ensure_event_config(db)
+    ticket = db.get(Ticket, ticket_id)
+    if ticket is None or ticket.owner_id != user.id:
+        raise not_found("未找到该电子票或该票已转让给他人")
+    if ticket.status == "REVOKED":
+        raise conflict("该电子票已被撤销，无法继续查看或使用二维码", code="TICKET_REVOKED")
+    if not is_ticket_qr_available(event):
+        raise conflict("入场检票二维码当前暂未开放", code="QR_NOT_AVAILABLE")
+
+    return render_standalone_qr_png_bytes(
+        holder_name=user.name,
+        holder_student_id=user.student_id,
+        ticket_no=ticket.ticket_no,
+        size=720,
+    )
 
 
 def get_admin_template_preview_bytes(db: Session) -> bytes:

@@ -172,6 +172,7 @@ export interface TicketDetail extends TicketListItem {
   can_render_image: boolean
   is_qr_available?: boolean
   image_url: string | null
+  qr_url?: string | null
   event: PublicEventInfo
 }
 

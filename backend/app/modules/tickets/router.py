@@ -66,6 +66,29 @@ def get_ticket_image(
     )
 
 
+@router.get("/{ticket_id}/qr")
+def get_ticket_qr(
+    ticket_id: uuid.UUID,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    png_bytes = service.get_user_ticket_qr_bytes(
+        db,
+        user=user,
+        ticket_id=ticket_id,
+        client_ip=get_client_ip(request),
+    )
+    return Response(
+        content=png_bytes,
+        media_type="image/png",
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate, private",
+            "Pragma": "no-cache",
+        },
+    )
+
+
 @admin_template_preview_router.get("/template/preview")
 def admin_preview_template(
     _admin: Admin = Depends(get_current_admin),

@@ -16,6 +16,7 @@ import {
   Undo2,
   RefreshCw,
   Clock,
+  QrCode,
 } from 'lucide-vue-next'
 
 const route = useRoute()
@@ -28,6 +29,7 @@ const loading = ref(true)
 const errorMsg = ref('')
 const imageLoaded = ref(false)
 const showFullscreenImage = ref(false)
+const showLargeQr = ref(false)
 const showCancelConfirm = ref(false)
 const cancelling = ref(false)
 const inWeChat = isWeChatBrowser()
@@ -162,6 +164,17 @@ onMounted(fetchDetail)
         </div>
       </div>
 
+      <!-- 现场入场大号检票码快捷入口（类似付款码纯白大屏秒扫） -->
+      <button
+        v-if="detail.can_render_image && detail.is_qr_available !== false && detail.qr_url"
+        type="button"
+        class="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 text-sm font-semibold text-white shadow-panel transition hover:bg-emerald-800 active:scale-[0.995]"
+        @click="showLargeQr = true"
+      >
+        <QrCode class="h-5 w-5" />
+        <span>出示大号检票码（现场扫码更快）</span>
+      </button>
+
       <!-- 完整合成高清电子票主体区域 -->
       <div v-if="detail.can_render_image && detail.image_url" class="space-y-2.5">
         <div class="relative overflow-hidden rounded-2xl border border-gala-border bg-[#FFFDF9] shadow-ticket">
@@ -274,6 +287,47 @@ onMounted(fetchDetail)
                 : '转票已截止'
           }}
         </button>
+      </div>
+    </div>
+
+    <!-- 纯白底大号检票码弹层（专供现场扫码枪秒扫） -->
+    <div
+      v-if="showLargeQr && detail?.qr_url"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 safe-bottom"
+      role="dialog"
+      aria-modal="true"
+      @click.self="showLargeQr = false"
+    >
+      <div class="w-full max-w-sm overflow-hidden rounded-2xl bg-white shadow-ticket">
+        <div class="flex items-center justify-between border-b border-stone-100 bg-gala-crimson px-5 py-3.5 text-white">
+          <div>
+            <p class="text-[11px] opacity-90">现场入场专用检票码</p>
+            <p class="font-mono text-lg font-bold tracking-wider">NO.{{ detail.ticket_no }}</p>
+          </div>
+          <button
+            type="button"
+            class="inline-flex h-9 w-9 items-center justify-center rounded-full bg-white/15 text-white"
+            aria-label="关闭大号检票码"
+            @click="showLargeQr = false"
+          >
+            <X class="h-5 w-5" />
+          </button>
+        </div>
+
+        <div class="flex flex-col items-center bg-white px-6 py-6">
+          <img
+            :src="detail.qr_url"
+            :alt="`检票二维码 NO.${detail.ticket_no}`"
+            class="h-72 w-72 max-h-[76vw] max-w-[76vw] object-contain"
+            style="image-rendering: pixelated;"
+          />
+          <p class="mt-3 text-sm font-semibold text-gala-ink">
+            {{ detail.owner_name_masked }}（{{ detail.owner_student_id_masked }}）
+          </p>
+          <p class="mt-1.5 text-center text-xs text-stone-500">
+            请调高手机屏幕亮度，将二维码对准检票扫码口
+          </p>
+        </div>
       </div>
     </div>
 
