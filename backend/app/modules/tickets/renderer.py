@@ -53,9 +53,9 @@ def _load_font(size: int, *, bold: bool = False) -> ImageFont.FreeTypeFont | Ima
     return ImageFont.load_default()
 
 
-def build_qr_payload(name: str, student_id: str, ticket_no: str) -> str:
-    """严格生成 UTF-8 编码、英文逗号分隔、无多余字段与换行的检票二维码三元组。"""
-    return f"{name},{student_id},{ticket_no}"
+def build_qr_payload(_name: str, student_id: str, ticket_no: str) -> str:
+    """严格生成纯 ASCII 英文逗号分隔的二元组「学号,票号」，最小 QR 规格便于扫码枪秒扫。"""
+    return f"{student_id},{ticket_no}"
 
 
 def _render_qr_image(qr_text: str, target_size: int) -> Image.Image:
@@ -425,7 +425,7 @@ def get_or_render_ticket_png(
     settings = get_settings()
     qr_flag = 1 if show_qr_code else 0
     chk_flag = 1 if ticket.checked_in else 0
-    raw_key = f"{ticket.id}:rev={ticket.revision}:tpl={event.template_version}:owner={owner.id}:qr={qr_flag}:chk={chk_flag}:v2"
+    raw_key = f"{ticket.id}:rev={ticket.revision}:tpl={event.template_version}:owner={owner.id}:qr={qr_flag}:chk={chk_flag}:v3"
     digest = hmac.new(
         settings.session_secret.encode("utf-8"),
         raw_key.encode("utf-8"),

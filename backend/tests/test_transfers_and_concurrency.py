@@ -187,7 +187,7 @@ def test_new_user_accept_existing_user_multi_tickets_and_qr_refresh(app):
 
     for item in yi_tickets:
         raw_png = c_yi.get(f"/api/v1/tickets/{item['id']}/image").content
-        assert decode_qr_from_png(raw_png) == f"乙同学,20230002,{item['ticket_no']}"
+        assert decode_qr_from_png(raw_png) == f"20230002,{item['ticket_no']}"
 
 
 def test_cancel_reject_timeout_deadline_and_export(app):

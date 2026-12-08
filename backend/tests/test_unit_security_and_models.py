@@ -139,7 +139,7 @@ def test_admin_upload_custom_template_and_preview_qr(app):
 
     prev = admin.get("/api/v1/admin/template/preview")
     assert prev.status_code == 200
-    assert decode_qr_from_png(prev.content) == "张三,20230001,0086"
+    assert decode_qr_from_png(prev.content) == "20230001,0086"
 
     # 测试实时草稿预览接口（自定义票面文案、前缀与字号间距，不落库仍可实时渲染扫码）
     draft_resp = admin.post(
@@ -160,4 +160,4 @@ def test_admin_upload_custom_template_and_preview_qr(app):
     )
     assert draft_resp.status_code == 200
     assert draft_resp.headers["content-type"] == "image/png"
-    assert decode_qr_from_png(draft_resp.content) == "李轩宇,20237000,0294"
+    assert decode_qr_from_png(draft_resp.content) == "20237000,0294"

@@ -86,7 +86,7 @@ def test_ticket_rendering_qr_decoding_access_control_and_revoke(app):
     assert "no-store" in img_resp.headers["cache-control"]
 
     qr_text = decode_qr_from_png(img_resp.content)
-    assert qr_text == f"陈晓宇,00202308,{ticket_no}"
+    assert qr_text == f"00202308,{ticket_no}"
 
     # 非持票人林思远访问陈晓宇的票详情或票面图片必须返回 404（AC15）
     assert c_lin.get(f"/api/v1/tickets/{ticket_id}").status_code == 404

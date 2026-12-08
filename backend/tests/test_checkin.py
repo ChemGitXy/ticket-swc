@@ -85,7 +85,7 @@ def test_online_checkin_full_workflow_and_passcode_invalidation(app):
     v1 = staff.post(
         "/api/v1/checkin/verify",
         json={
-            "payload": f"\ufeff检票甲，00231001，{tno1}",
+            "payload": f"\ufeff00231001，{tno1}",
             "request_id": req_id_1,
         },
         headers=staff_headers,
@@ -101,14 +101,14 @@ def test_online_checkin_full_workflow_and_passcode_invalidation(app):
     # 6. 同 request_id 重试 -> already_processed；换票复用同 request_id -> request_mismatch
     v1_retry = staff.post(
         "/api/v1/checkin/verify",
-        json={"payload": f"检票甲,00231001,{tno1}", "request_id": req_id_1},
+        json={"payload": f"00231001,{tno1}", "request_id": req_id_1},
         headers=staff_headers,
     )
     assert v1_retry.json()["data"]["result"] == "already_processed"
 
     v1_mismatch = staff.post(
         "/api/v1/checkin/verify",
-        json={"payload": f"检票乙,20231002,{tno2}", "request_id": req_id_1},
+        json={"payload": f"20231002,{tno2}", "request_id": req_id_1},
         headers=staff_headers,
     )
     assert v1_mismatch.json()["data"]["result"] == "request_mismatch"
@@ -116,7 +116,7 @@ def test_online_checkin_full_workflow_and_passcode_invalidation(app):
     # 7. 新 request_id 重复扫已检票 -> already_checked_in
     v1_dup = staff.post(
         "/api/v1/checkin/verify",
-        json={"payload": f"检票甲,00231001,{tno1}", "request_id": str(uuid.uuid4())},
+        json={"payload": f"00231001,{tno1}", "request_id": str(uuid.uuid4())},
         headers=staff_headers,
     )
     assert v1_dup.json()["data"]["result"] == "already_checked_in"
@@ -124,7 +124,7 @@ def test_online_checkin_full_workflow_and_passcode_invalidation(app):
     # 8. 学号不匹配（转票前旧截图） -> not_found
     v_wrong_sid = staff.post(
         "/api/v1/checkin/verify",
-        json={"payload": f"检票乙,99999999,{tno2}", "request_id": str(uuid.uuid4())},
+        json={"payload": f"99999999,{tno2}", "request_id": str(uuid.uuid4())},
         headers=staff_headers,
     )
     assert v_wrong_sid.json()["data"]["result"] == "not_found"
@@ -222,7 +222,7 @@ def test_postgresql_concurrent_dual_gate_checkin_race(app):
                 operator_name=gate_name,
                 actor_type="STAFF",
                 actor_id=gate_name,
-                payload=f"并发检票测试,20239001,{tno}",
+                payload=f"20239001,{tno}",
                 student_id=None,
                 ticket_no=None,
                 request_id=str(uuid.uuid4()),

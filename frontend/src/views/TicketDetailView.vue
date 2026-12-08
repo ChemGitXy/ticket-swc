@@ -164,14 +164,14 @@ onMounted(fetchDetail)
         </div>
       </div>
 
-      <!-- 现场入场大号检票码快捷入口（类似付款码纯白大屏秒扫） -->
+      <!-- 现场入场大号检票码快捷入口（暖金红纸风格，点开纯白大屏秒扫） -->
       <button
         v-if="detail.can_render_image && detail.is_qr_available !== false && detail.qr_url"
         type="button"
-        class="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 text-sm font-semibold text-white shadow-panel transition hover:bg-emerald-800 active:scale-[0.995]"
+        class="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl border border-gala-amber bg-gradient-to-r from-[#FFF9EC] via-[#FFF2D6] to-[#FFF9EC] px-4 text-sm font-semibold text-[#8F1D14] shadow-panel transition hover:border-gala-crimson hover:from-[#FFF3DA] hover:to-[#FFE9BD] active:scale-[0.995]"
         @click="showLargeQr = true"
       >
-        <QrCode class="h-5 w-5" />
+        <QrCode class="h-5 w-5 text-gala-crimson" />
         <span>出示大号检票码（现场扫码更快）</span>
       </button>
 
@@ -249,7 +249,7 @@ onMounted(fetchDetail)
         <div>
           <p class="font-medium text-gala-ink">个人信息与检票安全提示</p>
           <p class="mt-0.5">
-            检票二维码编码了您的姓名、学号与唯一票号，请勿截图发至朋友圈或公开群聊。转票成功后系统将以新持票人身份重新生成票面，现场以截止后的最终有效持票名单为准。
+            检票二维码编码了您的学号与唯一票号，请勿截图发至朋友圈或公开群聊。转票成功后系统将以新持票人身份重新生成票面，现场以截止后的最终有效持票名单为准。
           </p>
         </div>
       </div>

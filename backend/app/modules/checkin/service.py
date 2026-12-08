@@ -271,7 +271,7 @@ def parse_checkin_input(
     student_id: str | None,
     ticket_no: str | None,
 ) -> tuple[str, str] | None:
-    """解析扫码枪二维码原文（姓名,学号,票号）或手动输入的学号与票号。"""
+    """解析扫码枪二维码原文（学号,票号）或手动输入的学号与票号。"""
     if payload is not None and payload.strip():
         raw = payload.lstrip("\ufeff").strip()
         if "\n" in raw or "\r" in raw:
@@ -282,9 +282,9 @@ def parse_checkin_input(
             rows = list(csv.reader(io.StringIO(normalized)))
         except csv.Error:
             return None
-        if len(rows) != 1 or len(rows[0]) != 3:
+        if len(rows) != 1 or len(rows[0]) != 2:
             return None
-        _name, raw_sid, raw_tno = rows[0]
+        raw_sid, raw_tno = rows[0]
         sid = raw_sid.strip()
         tno = raw_tno.strip()
     else:
