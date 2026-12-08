@@ -711,35 +711,10 @@ onBeforeUnmount(() => {
       <div v-if="loading" class="h-64 animate-pulse rounded-xl border border-gala-border bg-[#FFFDF9]" />
 
       <div v-else class="space-y-5">
-        <!-- 实时到场统计条 -->
-        <div class="grid gap-4 sm:grid-cols-3">
-          <div class="rounded-xl border border-gala-border bg-[#FFFDF9] p-4 shadow-panel">
-            <span class="text-xs font-medium text-gala-inkMuted">有效总票数</span>
-            <p class="mt-1.5 font-mono text-3xl font-bold text-gala-ink tabular-nums">
-              {{ stats.valid_tickets_count }}
-              <span class="font-sans text-xs font-normal text-gala-inkMuted">张</span>
-            </p>
-          </div>
-          <div class="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 shadow-panel">
-            <span class="text-xs font-medium text-emerald-900">已完成检票（已到场）</span>
-            <p class="mt-1.5 font-mono text-3xl font-bold text-emerald-800 tabular-nums">
-              {{ stats.checked_in_count }}
-              <span class="font-sans text-xs font-normal text-emerald-900/75">张</span>
-            </p>
-          </div>
-          <div class="rounded-xl border border-gala-border bg-[#FFFDF9] p-4 shadow-panel">
-            <span class="text-xs font-medium text-gala-inkMuted">待入场票数</span>
-            <p class="mt-1.5 font-mono text-3xl font-bold text-gala-crimson tabular-nums">
-              {{ stats.unchecked_count }}
-              <span class="font-sans text-xs font-normal text-gala-inkMuted">张</span>
-            </p>
-          </div>
-        </div>
-
-        <!-- 醒目无弹窗核验结果横幅 -->
+        <!-- 醒目无弹窗核验结果横幅（置顶便于扫码时余光即见） -->
         <div
           v-if="banner"
-          class="flex items-start gap-3.5 rounded-xl border-2 p-5 shadow-ticket transition"
+          class="flex items-start gap-3.5 rounded-xl border-2 p-4 shadow-ticket transition sm:p-5"
           :class="{
             'border-emerald-500 bg-emerald-600 text-white': banner.type === 'ok',
             'border-gala-crimson bg-gala-crimson text-white': banner.type === 'err',
@@ -748,12 +723,12 @@ onBeforeUnmount(() => {
           role="status"
           aria-live="assertive"
         >
-          <CheckCircle2 v-if="banner.type === 'ok'" class="mt-0.5 h-8 w-8 shrink-0" />
-          <XCircle v-else-if="banner.type === 'err'" class="mt-0.5 h-8 w-8 shrink-0" />
-          <AlertTriangle v-else class="mt-0.5 h-8 w-8 shrink-0 text-amber-700" />
+          <CheckCircle2 v-if="banner.type === 'ok'" class="mt-0.5 h-7 w-7 shrink-0 sm:h-8 sm:w-8" />
+          <XCircle v-else-if="banner.type === 'err'" class="mt-0.5 h-7 w-7 shrink-0 sm:h-8 sm:w-8" />
+          <AlertTriangle v-else class="mt-0.5 h-7 w-7 shrink-0 text-amber-700 sm:h-8 sm:w-8" />
           <div class="space-y-1">
-            <p class="text-xl font-bold tracking-tight sm:text-2xl">{{ banner.title }}</p>
-            <p class="text-sm opacity-95">{{ banner.detail }}</p>
+            <p class="text-lg font-bold tracking-tight sm:text-2xl">{{ banner.title }}</p>
+            <p class="text-xs opacity-95 sm:text-sm">{{ banner.detail }}</p>
           </div>
         </div>
 
@@ -768,9 +743,9 @@ onBeforeUnmount(() => {
           <span>扫码框已失去焦点，请点击此处或扫码框恢复连续扫码</span>
         </button>
 
-        <!-- 主扫码区 + 最近流水 -->
+        <!-- 置顶主扫码区 + 右侧最近流水 -->
         <div class="grid gap-5 lg:grid-cols-5">
-          <section class="lg:col-span-3 rounded-xl border border-gala-border bg-[#FFFDF9] p-5 shadow-panel space-y-5 sm:p-6">
+          <section class="lg:col-span-3 rounded-xl border border-gala-border bg-[#FFFDF9] p-4 shadow-panel space-y-4 sm:p-6">
             <!-- 扫码模式切换 -->
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="inline-flex rounded-lg border border-gala-border bg-gala-paper p-1">
@@ -838,7 +813,7 @@ onBeforeUnmount(() => {
               </span>
             </div>
 
-            <!-- 模式一：手机/电脑摄像头连续扫码取景器 -->
+            <!-- 模式一：手机/电脑摄像头大视野连续扫码取景器 -->
             <div v-if="scanMode === 'camera'" class="space-y-3">
               <div
                 v-if="cameraError"
@@ -847,7 +822,7 @@ onBeforeUnmount(() => {
                 {{ cameraError }}
               </div>
 
-              <div class="relative aspect-[4/3] w-full overflow-hidden rounded-xl border border-gala-border bg-stone-900">
+              <div class="relative h-[52vh] min-h-[340px] max-h-[520px] w-full overflow-hidden rounded-xl border border-gala-border bg-stone-900">
                 <video
                   v-show="cameraActive"
                   ref="videoRef"
@@ -875,7 +850,7 @@ onBeforeUnmount(() => {
                   <button
                     type="button"
                     :disabled="cameraStarting"
-                    class="mt-1 inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-gala-crimson px-5 text-xs font-semibold text-white hover:bg-gala-crimsonDark disabled:opacity-50"
+                    class="mt-1 inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-gala-crimson px-5 text-sm font-semibold text-white hover:bg-gala-crimsonDark disabled:opacity-50"
                     @click="startCamera()"
                   >
                     <Camera class="h-4 w-4" />
@@ -883,16 +858,16 @@ onBeforeUnmount(() => {
                   </button>
                 </div>
 
-                <!-- 扫码中取景框叠加层 -->
+                <!-- 放大后的扫码取景框叠加层 -->
                 <div v-else class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-                  <div class="relative h-52 w-52 max-h-[68%] max-w-[68%] rounded-xl border-2 border-white/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.35)]">
-                    <span class="absolute -left-0.5 -top-0.5 h-6 w-6 rounded-tl-lg border-l-4 border-t-4 border-gala-amber" />
-                    <span class="absolute -right-0.5 -top-0.5 h-6 w-6 rounded-tr-lg border-r-4 border-t-4 border-gala-amber" />
-                    <span class="absolute -bottom-0.5 -left-0.5 h-6 w-6 rounded-bl-lg border-b-4 border-l-4 border-gala-amber" />
-                    <span class="absolute -bottom-0.5 -right-0.5 h-6 w-6 rounded-br-lg border-b-4 border-r-4 border-gala-amber" />
+                  <div class="relative h-64 w-64 max-h-[82%] max-w-[82%] rounded-2xl border-2 border-white/85 shadow-[0_0_0_9999px_rgba(0,0,0,0.22)] sm:h-72 sm:w-72">
+                    <span class="absolute -left-0.5 -top-0.5 h-7 w-7 rounded-tl-xl border-l-4 border-t-4 border-gala-amber" />
+                    <span class="absolute -right-0.5 -top-0.5 h-7 w-7 rounded-tr-xl border-r-4 border-t-4 border-gala-amber" />
+                    <span class="absolute -bottom-0.5 -left-0.5 h-7 w-7 rounded-bl-xl border-b-4 border-l-4 border-gala-amber" />
+                    <span class="absolute -bottom-0.5 -right-0.5 h-7 w-7 rounded-br-xl border-b-4 border-r-4 border-gala-amber" />
                   </div>
                   <span class="mt-3 rounded-full bg-black/60 px-3 py-1 text-[11px] font-medium text-white">
-                    {{ cameraFacing === 'environment' ? '后置摄像头' : '前置摄像头' }} · 连续识别中
+                    {{ cameraFacing === 'environment' ? '后置摄像头' : '前置摄像头' }} · 全视野连续识别中
                   </span>
                 </div>
               </div>
@@ -977,6 +952,31 @@ onBeforeUnmount(() => {
               </li>
             </ul>
           </section>
+        </div>
+
+        <!-- 实时到场统计条（移至扫码区下方，不遮挡手机首屏视野） -->
+        <div class="grid grid-cols-3 gap-3">
+          <div class="rounded-xl border border-gala-border bg-[#FFFDF9] p-3.5 shadow-panel sm:p-4">
+            <span class="text-[11px] font-medium text-gala-inkMuted sm:text-xs">有效总票数</span>
+            <p class="mt-1 font-mono text-xl font-bold text-gala-ink tabular-nums sm:text-3xl">
+              {{ stats.valid_tickets_count }}
+              <span class="font-sans text-[11px] font-normal text-gala-inkMuted">张</span>
+            </p>
+          </div>
+          <div class="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 shadow-panel sm:p-4">
+            <span class="text-[11px] font-medium text-emerald-900 sm:text-xs">已完成检票</span>
+            <p class="mt-1 font-mono text-xl font-bold text-emerald-800 tabular-nums sm:text-3xl">
+              {{ stats.checked_in_count }}
+              <span class="font-sans text-[11px] font-normal text-emerald-900/75">张</span>
+            </p>
+          </div>
+          <div class="rounded-xl border border-gala-border bg-[#FFFDF9] p-3.5 shadow-panel sm:p-4">
+            <span class="text-[11px] font-medium text-gala-inkMuted sm:text-xs">待入场票数</span>
+            <p class="mt-1 font-mono text-xl font-bold text-gala-crimson tabular-nums sm:text-3xl">
+              {{ stats.unchecked_count }}
+              <span class="font-sans text-[11px] font-normal text-gala-inkMuted">张</span>
+            </p>
+          </div>
         </div>
       </div>
     </main>
