@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
+import jsQR from 'jsqr'
 import { formatShanghaiDateTime } from '@/utils/format'
 import {
   ScanLine,
+  Camera,
+  CameraOff,
+  SwitchCamera,
   CheckCircle2,
   XCircle,
   AlertTriangle,
@@ -76,6 +80,7 @@ const loggingIn = ref(false)
 const loginError = ref('')
 
 // 扫码与手动核验状态
+const scanMode = ref<'camera' | 'gun'>('camera')
 const scanInputRef = ref<HTMLInputElement | null>(null)
 const manualFormRef = ref<HTMLFormElement | null>(null)
 const scanValue = ref('')
@@ -84,6 +89,173 @@ const manualTicketNo = ref('')
 const busy = ref(false)
 const showBlurHint = ref(false)
 const soundEnabled = ref(true)
+
+// 摄像头连续扫码状态
+const videoRef = ref<HTMLVideoElement | null>(null)
+const canvasRef = ref<HTMLCanvasElement | null>(null)
+const cameraActive = ref(false)
+const cameraStarting = ref(false)
+const cameraFacing = ref<'environment' | 'user'>('environment')
+const cameraError = ref('')
+let mediaStream: MediaStream | null = null
+let scanRafId: number | null = null
+let lastFrameTs = 0
+let lastScannedPayload = ''
+let lastScannedAt = 0
+
+type NativeBarcodeDetector = {
+  detect: (source: ImageBitmapSource) => Promise<Array<{ rawValue?: string }>>
+}
+let nativeDetector: NativeBarcodeDetector | null = null
+if (typeof window !== 'undefined' && 'BarcodeDetector' in window) {
+  try {
+    const DetectorCtor = (window as unknown as {
+      BarcodeDetector: new (opts: { formats: string[] }) => NativeBarcodeDetector
+    }).BarcodeDetector
+    nativeDetector = new DetectorCtor({ formats: ['qr_code'] })
+  } catch {
+    nativeDetector = null
+  }
+}
+
+function stopCamera() {
+  if (scanRafId !== null) {
+    cancelAnimationFrame(scanRafId)
+    scanRafId = null
+  }
+  if (mediaStream) {
+    for (const track of mediaStream.getTracks()) {
+      track.stop()
+    }
+    mediaStream = null
+  }
+  if (videoRef.value) {
+    videoRef.value.srcObject = null
+  }
+  cameraActive.value = false
+}
+
+async function startCamera(facing: 'environment' | 'user' = cameraFacing.value) {
+  cameraError.value = ''
+  if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+    cameraError.value = '当前浏览器不支持调用摄像头，请使用 HTTPS 地址并在系统浏览器或微信中打开。'
+    return
+  }
+
+  stopCamera()
+  cameraStarting.value = true
+  cameraFacing.value = facing
+  try {
+    let stream: MediaStream
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { ideal: facing },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+        audio: false,
+      })
+    } catch {
+      // 单摄像头设备回退默认视频流
+      stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false })
+    }
+
+    mediaStream = stream
+    cameraActive.value = true
+    await nextTick()
+    if (videoRef.value) {
+      videoRef.value.srcObject = stream
+      await videoRef.value.play().catch(() => {})
+    }
+    lastFrameTs = 0
+    scanRafId = requestAnimationFrame(scanCameraLoop)
+  } catch (err) {
+    stopCamera()
+    const name = err instanceof Error ? err.name : ''
+    if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+      cameraError.value = '摄像头权限被拒绝，请在浏览器地址栏或手机设置中允许本网站访问摄像头后重试。'
+    } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+      cameraError.value = '未检测到可用摄像头设备。'
+    } else {
+      cameraError.value = '开启摄像头失败，请确认未被其他应用占用后重试。'
+    }
+  } finally {
+    cameraStarting.value = false
+  }
+}
+
+async function toggleCameraFacing() {
+  const nextFacing = cameraFacing.value === 'environment' ? 'user' : 'environment'
+  cameraFacing.value = nextFacing
+  if (cameraActive.value) {
+    await startCamera(nextFacing)
+  }
+}
+
+function switchScanMode(mode: 'camera' | 'gun') {
+  scanMode.value = mode
+  if (mode === 'gun') {
+    stopCamera()
+    focusScanInput()
+  } else {
+    showBlurHint.value = false
+  }
+}
+
+async function scanCameraLoop(ts: number) {
+  if (!cameraActive.value) return
+  if (ts - lastFrameTs >= 110 && !busy.value) {
+    lastFrameTs = ts
+    const video = videoRef.value
+    const canvas = canvasRef.value
+    if (video && canvas && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+      let decoded = ''
+      if (nativeDetector) {
+        try {
+          const results = await nativeDetector.detect(video)
+          if (results.length > 0 && results[0]?.rawValue) {
+            decoded = results[0].rawValue.trim()
+          }
+        } catch {
+          nativeDetector = null
+        }
+      }
+      if (!decoded) {
+        // 降采样到最长边 720px 提升手机端连续扫描帧率
+        const scale = Math.min(1, 720 / Math.max(video.videoWidth, video.videoHeight))
+        const w = Math.max(1, Math.round(video.videoWidth * scale))
+        const h = Math.max(1, Math.round(video.videoHeight * scale))
+        if (canvas.width !== w || canvas.height !== h) {
+          canvas.width = w
+          canvas.height = h
+        }
+        const ctx = canvas.getContext('2d', { willReadFrequently: true })
+        if (ctx) {
+          ctx.drawImage(video, 0, 0, w, h)
+          const imgData = ctx.getImageData(0, 0, w, h)
+          const qrRes = jsQR(imgData.data, w, h, { inversionAttempts: 'dontInvert' })
+          if (qrRes?.data) {
+            decoded = qrRes.data.trim()
+          }
+        }
+      }
+
+      if (decoded) {
+        const nowMs = Date.now()
+        // 同一二维码 3 秒内防重复连扫；换另一位同学的码立刻触发
+        if (decoded !== lastScannedPayload || nowMs - lastScannedAt > 3000) {
+          lastScannedPayload = decoded
+          lastScannedAt = nowMs
+          submitVerify({ payload: decoded })
+        }
+      }
+    }
+  }
+  if (cameraActive.value) {
+    scanRafId = requestAnimationFrame(scanCameraLoop)
+  }
+}
 
 // 无弹窗红/绿/黄大横幅
 const banner = ref<{
@@ -136,6 +308,7 @@ function showBanner(type: 'ok' | 'err' | 'warn', title: string, detail: string, 
 }
 
 function focusScanInput() {
+  if (scanMode.value !== 'gun') return
   nextTick(() => {
     scanInputRef.value?.focus()
   })
@@ -235,6 +408,7 @@ async function handleLogin() {
 }
 
 async function handleLogout() {
+  stopCamera()
   await rawFetch('/checkin/logout', { method: 'POST', withCsrf: true })
   authenticated.value = false
   role.value = ''
@@ -361,15 +535,19 @@ function handleManualSubmit() {
 }
 
 function handleScanBlur() {
+  if (scanMode.value !== 'gun') {
+    showBlurHint.value = false
+    return
+  }
   setTimeout(() => {
     const active = document.activeElement
     const inManual = Boolean(manualFormRef.value && active && manualFormRef.value.contains(active))
-    showBlurHint.value = authenticated.value && !inManual
+    showBlurHint.value = authenticated.value && scanMode.value === 'gun' && !inManual
   }, 0)
 }
 
 function handleWindowFocus() {
-  if (authenticated.value) {
+  if (authenticated.value && scanMode.value === 'gun') {
     focusScanInput()
   }
 }
@@ -380,6 +558,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  stopCamera()
   if (bannerTimer) clearTimeout(bannerTimer)
   window.removeEventListener('focus', handleWindowFocus)
 })
@@ -591,32 +770,152 @@ onBeforeUnmount(() => {
 
         <!-- 主扫码区 + 最近流水 -->
         <div class="grid gap-5 lg:grid-cols-5">
-          <section class="lg:col-span-3 rounded-xl border border-gala-border bg-[#FFFDF9] p-6 shadow-panel space-y-5">
+          <section class="lg:col-span-3 rounded-xl border border-gala-border bg-[#FFFDF9] p-5 shadow-panel space-y-5 sm:p-6">
+            <!-- 扫码模式切换 -->
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <h2 class="flex items-center gap-2 text-base font-bold text-gala-ink">
-                <ScanLine class="h-5 w-5 text-gala-crimson" />
-                <span>扫码枪连续核验区（自动聚焦）</span>
-              </h2>
-              <span class="rounded bg-gala-paperWarm px-2 py-0.5 text-[11px] font-medium text-gala-inkMuted">
+              <div class="inline-flex rounded-lg border border-gala-border bg-gala-paper p-1">
+                <button
+                  type="button"
+                  class="inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition"
+                  :class="
+                    scanMode === 'camera'
+                      ? 'bg-gala-crimson text-white shadow-sm'
+                      : 'text-gala-inkMuted hover:text-gala-ink'
+                  "
+                  @click="switchScanMode('camera')"
+                >
+                  <Camera class="h-3.5 w-3.5" />
+                  <span>摄像头连续扫码</span>
+                </button>
+                <button
+                  type="button"
+                  class="inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition"
+                  :class="
+                    scanMode === 'gun'
+                      ? 'bg-gala-crimson text-white shadow-sm'
+                      : 'text-gala-inkMuted hover:text-gala-ink'
+                  "
+                  @click="switchScanMode('gun')"
+                >
+                  <ScanLine class="h-3.5 w-3.5" />
+                  <span>外接扫码枪</span>
+                </button>
+              </div>
+
+              <div v-if="scanMode === 'camera'" class="flex items-center gap-2">
+                <button
+                  type="button"
+                  :disabled="cameraStarting"
+                  class="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-gala-border bg-white px-3 text-xs font-semibold text-gala-ink hover:bg-gala-paperWarm disabled:opacity-50"
+                  @click="toggleCameraFacing"
+                >
+                  <SwitchCamera class="h-3.5 w-3.5 text-gala-crimson" />
+                  <span>{{ cameraFacing === 'environment' ? '切前置' : '切后置' }}</span>
+                </button>
+                <button
+                  v-if="!cameraActive"
+                  type="button"
+                  :disabled="cameraStarting"
+                  class="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-gala-crimson px-3.5 text-xs font-semibold text-white hover:bg-gala-crimsonDark disabled:opacity-50"
+                  @click="startCamera()"
+                >
+                  <Camera class="h-3.5 w-3.5" />
+                  <span>{{ cameraStarting ? '正在启动…' : '开启摄像头' }}</span>
+                </button>
+                <button
+                  v-else
+                  type="button"
+                  class="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-gala-crimson/40 bg-[#FFF5F4] px-3 text-xs font-semibold text-gala-crimson hover:bg-gala-crimson hover:text-white transition"
+                  @click="stopCamera"
+                >
+                  <CameraOff class="h-3.5 w-3.5" />
+                  <span>关闭摄像头</span>
+                </button>
+              </div>
+
+              <span v-else class="rounded bg-gala-paperWarm px-2 py-0.5 text-[11px] font-medium text-gala-inkMuted">
                 请保持电脑输入法为英文
               </span>
             </div>
 
-            <form @submit.prevent="handleScanSubmit">
-              <input
-                ref="scanInputRef"
-                v-model="scanValue"
-                type="text"
-                autocomplete="off"
-                placeholder="光标停在此处，扫码枪扫学生电子票二维码即自动提交核验…"
-                class="block min-h-[52px] w-full rounded-xl border-2 border-gala-crimson/70 bg-white px-4 font-mono text-sm focus:border-gala-crimson focus:outline-none focus:ring-2 focus:ring-gala-crimson/15 sm:text-base"
-                @focus="showBlurHint = false"
-                @blur="handleScanBlur"
-              />
-            </form>
-            <p class="text-xs text-gala-inkMuted">
-              无需点击弹窗或确认按钮：扫完一位自动弹出绿/红结果横幅，立刻可以继续扫下一位。
-            </p>
+            <!-- 模式一：手机/电脑摄像头连续扫码取景器 -->
+            <div v-if="scanMode === 'camera'" class="space-y-3">
+              <div
+                v-if="cameraError"
+                class="rounded-lg border border-red-200 bg-[#FFF5F4] px-3.5 py-2.5 text-xs text-red-800"
+              >
+                {{ cameraError }}
+              </div>
+
+              <div class="relative aspect-[4/3] w-full overflow-hidden rounded-xl border border-gala-border bg-stone-900">
+                <video
+                  v-show="cameraActive"
+                  ref="videoRef"
+                  playsinline
+                  muted
+                  autoplay
+                  class="h-full w-full object-cover"
+                />
+                <canvas ref="canvasRef" class="hidden" />
+
+                <!-- 未开启摄像头占位提示 -->
+                <div
+                  v-if="!cameraActive"
+                  class="flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-stone-300"
+                >
+                  <div class="flex h-14 w-14 items-center justify-center rounded-2xl bg-white/10 text-white">
+                    <Camera class="h-7 w-7" />
+                  </div>
+                  <div class="space-y-1">
+                    <p class="text-sm font-semibold text-white">点击开启摄像头，自动连续扫描入场</p>
+                    <p class="text-xs text-stone-400">
+                      支持一键切换前后置摄像头，同一二维码 3 秒内自动防连扫，扫完一位无需点按钮直接扫下一位。
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    :disabled="cameraStarting"
+                    class="mt-1 inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-gala-crimson px-5 text-xs font-semibold text-white hover:bg-gala-crimsonDark disabled:opacity-50"
+                    @click="startCamera()"
+                  >
+                    <Camera class="h-4 w-4" />
+                    <span>{{ cameraStarting ? '正在请求摄像头权限…' : '立即开启摄像头扫码' }}</span>
+                  </button>
+                </div>
+
+                <!-- 扫码中取景框叠加层 -->
+                <div v-else class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                  <div class="relative h-52 w-52 max-h-[68%] max-w-[68%] rounded-xl border-2 border-white/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.35)]">
+                    <span class="absolute -left-0.5 -top-0.5 h-6 w-6 rounded-tl-lg border-l-4 border-t-4 border-gala-amber" />
+                    <span class="absolute -right-0.5 -top-0.5 h-6 w-6 rounded-tr-lg border-r-4 border-t-4 border-gala-amber" />
+                    <span class="absolute -bottom-0.5 -left-0.5 h-6 w-6 rounded-bl-lg border-b-4 border-l-4 border-gala-amber" />
+                    <span class="absolute -bottom-0.5 -right-0.5 h-6 w-6 rounded-br-lg border-b-4 border-r-4 border-gala-amber" />
+                  </div>
+                  <span class="mt-3 rounded-full bg-black/60 px-3 py-1 text-[11px] font-medium text-white">
+                    {{ cameraFacing === 'environment' ? '后置摄像头' : '前置摄像头' }} · 连续识别中
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <!-- 模式二：外接扫码枪键盘输入区 -->
+            <div v-else class="space-y-3">
+              <form @submit.prevent="handleScanSubmit">
+                <input
+                  ref="scanInputRef"
+                  v-model="scanValue"
+                  type="text"
+                  autocomplete="off"
+                  placeholder="光标停在此处，扫码枪扫学生电子票二维码即自动提交核验…"
+                  class="block min-h-[52px] w-full rounded-xl border-2 border-gala-crimson/70 bg-white px-4 font-mono text-sm focus:border-gala-crimson focus:outline-none focus:ring-2 focus:ring-gala-crimson/15 sm:text-base"
+                  @focus="showBlurHint = false"
+                  @blur="handleScanBlur"
+                />
+              </form>
+              <p class="text-xs text-gala-inkMuted">
+                无需点击弹窗或确认按钮：扫完一位自动弹出绿/红结果横幅，立刻可以继续扫下一位。
+              </p>
+            </div>
 
             <!-- 手动学号+票号兜底 -->
             <form
