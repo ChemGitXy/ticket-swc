@@ -138,7 +138,17 @@ def test_new_user_accept_existing_user_multi_tickets_and_qr_refresh(app):
     assert bing_img.status_code == 200
     assert decode_qr_from_png(bing_img.content) == ""
 
-    # 3. 丙同学继续将该票转给已有账号的乙同学（AC08, AC05 多票持有）
+    # 3. 丙同学继续将该票转给已有账号的乙同学：若姓名与系统已有账号登记不符，发起时即被 409 拦截且不泄露库内真名
+    tr_mismatch = c_bing.post(
+        f"/api/v1/tickets/{ticket_id}/transfers",
+        json={"target_name": "乙写错", "target_student_id": "20230002"},
+        headers={"X-CSRF-Token": bing_csrf},
+    )
+    assert tr_mismatch.status_code == 409
+    assert tr_mismatch.json()["code"] == "TARGET_NAME_MISMATCH"
+    assert "乙同学" not in tr_mismatch.json()["message"]
+
+    # 填写正确姓名后成功生成转票链接（AC08, AC05 多票持有）
     tr2_resp = c_bing.post(
         f"/api/v1/tickets/{ticket_id}/transfers",
         json={"target_name": "乙同学", "target_student_id": "20230002"},

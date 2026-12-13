@@ -96,6 +96,24 @@ def create_transfer(
     if clean_sid == sender.student_id:
         raise bad_input("不能将电子票转让给自己", code="CANNOT_TRANSFER_TO_SELF")
 
+    enforce_rate_limit(
+        "transfer_create_user",
+        str(sender.id),
+        limit=20,
+        window_seconds=600,
+        message="发起转票操作过于频繁，请稍后再试",
+    )
+
+    # 若接收学号在系统中已存在账号，前置校验姓名是否一致（不回显库内真实姓名，防止生成无效死链接与信息泄露）
+    existing_target = db.execute(
+        select(User).where(User.student_id == clean_sid)
+    ).scalar_one_or_none()
+    if existing_target is not None and existing_target.name != clean_name:
+        raise conflict(
+            "接收方姓名与该学号在系统中的登记信息不符，请与对方核实后重新填写",
+            code="TARGET_NAME_MISMATCH",
+        )
+
     # 严格锁定顺序：event_config -> ticket
     event = ensure_event_config(db, for_update=True)
     now = utcnow()
