@@ -1,11 +1,11 @@
 from __future__ import annotations
 
+import csv
 import io
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 from fastapi.testclient import TestClient
-from openpyxl import load_workbook
 
 from app.db.session import get_session_factory
 from app.modules.checkin.service import verify_ticket_checkin
@@ -153,19 +153,19 @@ def test_online_checkin_full_workflow_and_passcode_invalidation(app):
 
     exp_checked = admin.get("/api/v1/admin/export/tickets?checked_in_only=true")
     assert exp_checked.status_code == 200
-    wb = load_workbook(io.BytesIO(exp_checked.content))
-    ws = wb["已到场检票名单"]
-    assert [ws.cell(1, c).value for c in range(1, 7)] == [
-        "姓名",
-        "学号",
-        "票号",
-        "检票状态",
-        "检票时间",
-        "检票员",
-    ]
-    assert ws.max_row == 3
-    exported_sources = {ws.cell(r, 3).value: ws.cell(r, 4).value for r in range(2, 4)}
-    assert exported_sources == {tno1: "检票台检票", tno2: "管理员检票"}
+    assert exp_checked.headers["content-type"].startswith("text/csv")
+    assert ".csv" in exp_checked.headers["content-disposition"]
+    csv_text = exp_checked.content.decode("utf-8-sig")
+    csv_rows = list(csv.reader(io.StringIO(csv_text)))
+    assert csv_rows[0] == ["票号", "学号", "姓名"]
+    expected_data = sorted(
+        [
+            [tno1, "00231001", "检票甲"],
+            [tno2, "20231002", "检票乙"],
+        ],
+        key=lambda row: row[0],
+    )
+    assert csv_rows[1:] == expected_data
 
     # 10. 管理员撤销检票后允许重新检票，且检票台手动输入不带前导零或带 NO. 前缀均可自动补零核验
     undo_resp = admin.post(

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import io
 import secrets
 import uuid
@@ -850,7 +851,7 @@ def export_valid_tickets_excel(
     admin: Admin,
     checked_in_only: bool = False,
     include_checkin: bool = False,
-) -> tuple[bytes, str, dict[str, str]]:
+) -> tuple[bytes, str, dict[str, str], str]:
     """导出有效持票名单：截止前标记临时快照，截止后在一致性事务内结清未决转让并导出最终名单。"""
     event = ensure_event_config(db, for_update=True)
     now = utcnow()
@@ -920,98 +921,111 @@ def export_valid_tickets_excel(
         valid_stmt = valid_stmt.where(Ticket.checked_in.is_(True))
     valid_rows = db.execute(valid_stmt.order_by(Ticket.ticket_no.asc())).all()
 
-    wb = Workbook()
-    ws_data = wb.active
-    assert ws_data is not None
-    ws_data.title = "已到场检票名单" if checked_in_only else "有效持票名单"
-
-    header_font = Font(bold=True, color="FFFFFF")
-    header_fill = PatternFill(fill_type="solid", start_color="C82814", end_color="C82814")
-    headers = (
-        ["姓名", "学号", "票号", "检票状态", "检票时间", "检票员"]
-        if show_checkin_cols
-        else ["姓名", "学号", "票号"]
-    )
-    for col_idx, title in enumerate(headers, start=1):
-        cell = ws_data.cell(row=1, column=col_idx, value=title)
-        cell.font = header_font
-        cell.fill = header_fill
-        cell.alignment = Alignment(horizontal="center", vertical="center")
-        cell.number_format = "@"
-
-    for row_idx, (u_name, u_sid, t_no, t_chk, t_chk_at, t_chk_by, t_chk_src) in enumerate(
-        valid_rows, start=2
-    ):
-        chk_time_str = (
-            t_chk_at.astimezone(SHANGHAI_TZ).strftime("%Y-%m-%d %H:%M:%S")
-            if t_chk_at
-            else ""
-        )
-        if not t_chk:
-            chk_label = "未检票"
-        elif t_chk_src == "ADMIN":
-            chk_label = "管理员检票"
-        else:
-            chk_label = "检票台检票"
-        row_vals = (
-            (u_name, u_sid, t_no, chk_label, chk_time_str, t_chk_by or "")
-            if show_checkin_cols
-            else (u_name, u_sid, t_no)
-        )
-        for col_idx, raw_val in enumerate(row_vals, start=1):
-            c = ws_data.cell(row=row_idx, column=col_idx)
-            c.value = _safe_excel_text(raw_val)
-            c.data_type = "s"
-            c.number_format = "@"
-
-    ws_data.column_dimensions["A"].width = 20
-    ws_data.column_dimensions["B"].width = 22
-    ws_data.column_dimensions["C"].width = 16
-    if show_checkin_cols:
-        ws_data.column_dimensions["D"].width = 14
-        ws_data.column_dimensions["E"].width = 22
-        ws_data.column_dimensions["F"].width = 20
-
-    # 第二工作表记录醒目的版本标记、导出时间与有效票数量，保持第一工作表严格三列供检票/抽奖系统直接读取
-    ws_meta = wb.create_sheet(title="导出说明与版本标识")
-    export_time_str = now.astimezone(SHANGHAI_TZ).strftime("%Y-%m-%d %H:%M:%S (Asia/Shanghai)")
-    deadline_str = event.transfer_deadline.astimezone(SHANGHAI_TZ).strftime(
-        "%Y-%m-%d %H:%M:%S (Asia/Shanghai)"
-    )
-    snapshot_label = (
-        "【最终有效持票名单】转票已截止且未完成转让已全部结清，可用于现场检票与抽奖"
-        if is_final
-        else "【临时快照 - 转票尚未截止】当前持票归属仍可能变动，请勿作为最终检票名单"
-    )
-    meta_rows = [
-        ("名单版本性质", snapshot_label),
-        ("晚会名称", event.title),
-        ("导出时间", export_time_str),
-        ("全局转票截止时间", deadline_str),
-        ("有效持票总张数", str(len(valid_rows))),
-    ]
-    for r_i, (k, v) in enumerate(meta_rows, start=1):
-        ck = ws_meta.cell(row=r_i, column=1, value=k)
-        cv = ws_meta.cell(row=r_i, column=2, value=_safe_excel_text(v))
-        ck.font = Font(bold=True)
-        ck.number_format = "@"
-        cv.data_type = "s"
-        cv.number_format = "@"
-        if r_i == 1 and not is_final:
-            cv.font = Font(bold=True, color="C82814")
-    ws_meta.column_dimensions["A"].width = 22
-    ws_meta.column_dimensions["B"].width = 72
-
-    buf = io.BytesIO()
-    wb.save(buf)
-
     ts_compact = now.astimezone(SHANGHAI_TZ).strftime("%Y%m%d_%H%M%S")
     if checked_in_only:
-        cn_filename = f"已到场检票名单_{len(valid_rows)}张_{ts_compact}.xlsx"
-    elif is_final:
-        cn_filename = f"最终有效持票名单_{len(valid_rows)}张_{ts_compact}.xlsx"
+        sio = io.StringIO()
+        writer = csv.writer(sio, lineterminator="\r\n")
+        writer.writerow(["票号", "学号", "姓名"])
+        for u_name, u_sid, t_no, *_rest in valid_rows:
+            writer.writerow([
+                _safe_excel_text(t_no),
+                _safe_excel_text(u_sid),
+                _safe_excel_text(u_name),
+            ])
+        file_bytes = sio.getvalue().encode("utf-8-sig")
+        cn_filename = f"已检票名单_{len(valid_rows)}张_{ts_compact}.csv"
+        media_type = "text/csv; charset=utf-8"
     else:
-        cn_filename = f"临时快照_转票未截止_{len(valid_rows)}张_{ts_compact}.xlsx"
+        wb = Workbook()
+        ws_data = wb.active
+        assert ws_data is not None
+        ws_data.title = "有效持票名单"
+
+        header_font = Font(bold=True, color="FFFFFF")
+        header_fill = PatternFill(fill_type="solid", start_color="C82814", end_color="C82814")
+        headers = (
+            ["姓名", "学号", "票号", "检票状态", "检票时间", "检票员"]
+            if show_checkin_cols
+            else ["姓名", "学号", "票号"]
+        )
+        for col_idx, title in enumerate(headers, start=1):
+            cell = ws_data.cell(row=1, column=col_idx, value=title)
+            cell.font = header_font
+            cell.fill = header_fill
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+            cell.number_format = "@"
+
+        for row_idx, (u_name, u_sid, t_no, t_chk, t_chk_at, t_chk_by, t_chk_src) in enumerate(
+            valid_rows, start=2
+        ):
+            chk_time_str = (
+                t_chk_at.astimezone(SHANGHAI_TZ).strftime("%Y-%m-%d %H:%M:%S")
+                if t_chk_at
+                else ""
+            )
+            if not t_chk:
+                chk_label = "未检票"
+            elif t_chk_src == "ADMIN":
+                chk_label = "管理员检票"
+            else:
+                chk_label = "检票台检票"
+            row_vals = (
+                (u_name, u_sid, t_no, chk_label, chk_time_str, t_chk_by or "")
+                if show_checkin_cols
+                else (u_name, u_sid, t_no)
+            )
+            for col_idx, raw_val in enumerate(row_vals, start=1):
+                c = ws_data.cell(row=row_idx, column=col_idx)
+                c.value = _safe_excel_text(raw_val)
+                c.data_type = "s"
+                c.number_format = "@"
+
+        ws_data.column_dimensions["A"].width = 20
+        ws_data.column_dimensions["B"].width = 22
+        ws_data.column_dimensions["C"].width = 16
+        if show_checkin_cols:
+            ws_data.column_dimensions["D"].width = 14
+            ws_data.column_dimensions["E"].width = 22
+            ws_data.column_dimensions["F"].width = 20
+
+        # 第二工作表记录醒目的版本标记、导出时间与有效票数量，保持第一工作表严格三列供检票/抽奖系统直接读取
+        ws_meta = wb.create_sheet(title="导出说明与版本标识")
+        export_time_str = now.astimezone(SHANGHAI_TZ).strftime("%Y-%m-%d %H:%M:%S (Asia/Shanghai)")
+        deadline_str = event.transfer_deadline.astimezone(SHANGHAI_TZ).strftime(
+            "%Y-%m-%d %H:%M:%S (Asia/Shanghai)"
+        )
+        snapshot_label = (
+            "【最终有效持票名单】转票已截止且未完成转让已全部结清，可用于现场检票与抽奖"
+            if is_final
+            else "【临时快照 - 转票尚未截止】当前持票归属仍可能变动，请勿作为最终检票名单"
+        )
+        meta_rows = [
+            ("名单版本性质", snapshot_label),
+            ("晚会名称", event.title),
+            ("导出时间", export_time_str),
+            ("全局转票截止时间", deadline_str),
+            ("有效持票总张数", str(len(valid_rows))),
+        ]
+        for r_i, (k, v) in enumerate(meta_rows, start=1):
+            ck = ws_meta.cell(row=r_i, column=1, value=k)
+            cv = ws_meta.cell(row=r_i, column=2, value=_safe_excel_text(v))
+            ck.font = Font(bold=True)
+            ck.number_format = "@"
+            cv.data_type = "s"
+            cv.number_format = "@"
+            if r_i == 1 and not is_final:
+                cv.font = Font(bold=True, color="C82814")
+        ws_meta.column_dimensions["A"].width = 22
+        ws_meta.column_dimensions["B"].width = 72
+
+        buf = io.BytesIO()
+        wb.save(buf)
+        file_bytes = buf.getvalue()
+        if is_final:
+            cn_filename = f"最终有效持票名单_{len(valid_rows)}张_{ts_compact}.xlsx"
+        else:
+            cn_filename = f"临时快照_转票未截止_{len(valid_rows)}张_{ts_compact}.xlsx"
+        media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
     record_audit(
         db,
@@ -1022,6 +1036,8 @@ def export_valid_tickets_excel(
         entity_id=str(event.id),
         metadata={
             "is_final": is_final,
+            "checked_in_only": checked_in_only,
+            "format": "csv" if checked_in_only else "xlsx",
             "exported_ticket_count": len(valid_rows),
             "exported_at": format_iso_shanghai(now),
         },
@@ -1035,7 +1051,7 @@ def export_valid_tickets_excel(
         "X-Export-Count": str(len(valid_rows)),
         "X-Export-Time": format_iso_shanghai(now) or "",
     }
-    return buf.getvalue(), cn_filename, extra_headers
+    return file_bytes, cn_filename, extra_headers, media_type
 
 
 def list_audit_logs(

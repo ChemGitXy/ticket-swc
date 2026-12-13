@@ -185,15 +185,15 @@ def admin_export_tickets(
     admin: Admin = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ) -> Response:
-    xlsx_bytes, _filename, headers = service.export_valid_tickets_excel(
+    file_bytes, _filename, headers, media_type = service.export_valid_tickets_excel(
         db,
         admin=admin,
         checked_in_only=checked_in_only,
         include_checkin=include_checkin,
     )
     return Response(
-        content=xlsx_bytes,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        content=file_bytes,
+        media_type=media_type,
         headers=headers,
     )
 
