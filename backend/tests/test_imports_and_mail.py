@@ -103,20 +103,35 @@ def test_import_validation_idempotency_range_lock_and_mail_retry(app):
     assert lock_resp.status_code == 409
     assert lock_resp.json()["code"] == "TICKET_RANGE_LOCKED"
 
-    # 再次导入包含历史已发票学号 002301 的表格，必须报错拒绝
+    # 再次导入包含历史已发票学号 002301 但姓名不一致的表格，必须报错拒绝
+    mismatch_hist_xlsx = make_excel_bytes([["张四", "002301", "ok1@example.com"]])
+    r_mismatch_hist = admin.post(
+        "/api/v1/admin/imports",
+        files={"file": ("mismatch_hist.xlsx", mismatch_hist_xlsx, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert r_mismatch_hist.json()["data"]["can_commit"] is False
+
+    # 再次导入包含历史已发票学号 002301（姓名一致）的新批次表格，应允许叠加发放第 2 张票且不重复建号/发初始凭证
     dup_hist_xlsx = make_excel_bytes([["张三", "002301", "ok1@example.com"]])
     r_dup_hist = admin.post(
         "/api/v1/admin/imports",
         files={"file": ("dup_hist.xlsx", dup_hist_xlsx, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
         headers={"X-CSRF-Token": csrf},
     )
-    assert r_dup_hist.json()["data"]["can_commit"] is False
+    assert r_dup_hist.json()["data"]["can_commit"] is True
+    dup_hist_id = r_dup_hist.json()["data"]["id"]
+    c_dup = admin.post(f"/api/v1/admin/imports/{dup_hist_id}/commit", headers={"X-CSRF-Token": csrf})
+    assert c_dup.status_code == 200
+    assert c_dup.json()["data"]["issued_count"] == 1
+    assert c_dup.json()["data"]["created_users_count"] == 0
+    assert c_dup.json()["data"]["draft_mail_jobs_count"] == 0
 
     # 6. 管理员确认发送前，DRAFT 任务不会被 Worker 发出
     assert run_worker_cycle(respect_rate_limit=False) == 0
     assert len(read_sandbox_mails()) == 0
 
-    # 管理员确认批量发送
+    # 管理员确认批量发送（仅 3 个首次建号用户各 1 封初始凭证邮件，张三不会收到重复邮件）
     send_resp = admin.post(
         "/api/v1/admin/mail/send",
         json={"confirm": True},
@@ -141,7 +156,7 @@ def test_import_validation_idempotency_range_lock_and_mail_retry(app):
     assert retry_resp.json()["data"]["retried_count"] == 2
 
     dash = admin.get("/api/v1/admin/dashboard").json()["data"]
-    assert dash["valid_tickets_count"] == 3
+    assert dash["valid_tickets_count"] == 4
     assert dash["imported_users_count"] == 3
 
 
@@ -271,7 +286,7 @@ def test_admin_manual_issue_leftover_tickets_and_pool_summary(app):
     assert r_over.status_code == 409
     assert r_over.json()["code"] == "INSUFFICIENT_TICKET_POOL"
 
-    # 7. Excel 批量导入仍不允许给已发过票的学号重复导入
+    # 7. Excel 批量导入也允许给已发过票的同一学号继续叠加分配最后 1 张余票
     xlsx_dup = make_excel_bytes([["余票新同学", "00239999", "leftover@example.com"]])
     up_dup = admin.post(
         "/api/v1/admin/imports",
@@ -285,7 +300,16 @@ def test_admin_manual_issue_leftover_tickets_and_pool_summary(app):
         headers=csrf_headers,
     )
     assert up_dup.status_code == 200
-    assert up_dup.json()["data"]["can_commit"] is False
-    assert up_dup.json()["data"]["error_count"] == 1
+    assert up_dup.json()["data"]["can_commit"] is True
+    assert up_dup.json()["data"]["error_count"] == 0
+    commit_dup = admin.post(
+        f"/api/v1/admin/imports/{up_dup.json()['data']['id']}/commit",
+        headers=csrf_headers,
+    )
+    assert commit_dup.status_code == 200
+    assert commit_dup.json()["data"]["issued_count"] == 1
+    tk_list_final = admin.get("/api/v1/admin/tickets").json()["data"]
+    assert tk_list_final["pool_summary"]["issued_ticket_count"] == 6
+    assert tk_list_final["pool_summary"]["available_ticket_count"] == 0
 
 

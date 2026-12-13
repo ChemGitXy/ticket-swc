@@ -120,11 +120,9 @@ class Ticket(TimestampUUIDMixin, Base):
     __table_args__ = (
         UniqueConstraint("event_id", "ticket_no", name="uq_tickets_event_ticket_no"),
         Index(
-            "uq_tickets_event_batch_initial_owner",
+            "ix_tickets_event_initial_owner",
             "event_id",
             "initial_owner_id",
-            unique=True,
-            postgresql_where=text("import_batch_id IS NOT NULL"),
         ),
     )
 

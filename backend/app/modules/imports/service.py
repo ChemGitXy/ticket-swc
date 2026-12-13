@@ -143,16 +143,7 @@ async def upload_and_validate_excel(
     )
     available_capacity = max(0, (event.ticket_max - event.ticket_min + 1) - issued_count)
 
-    # 查询历史已发放初始票的学号，以及系统中已有用户的(学号 -> 姓名)
-    initial_sids = set(
-        db.execute(
-            select(User.student_id)
-            .join(Ticket, Ticket.initial_owner_id == User.id)
-            .where(Ticket.event_id == event.id)
-        )
-        .scalars()
-        .all()
-    )
+    # 查询系统中已有用户的(学号 -> 姓名)，校验已有账号姓名一致性（允许跨批次叠加发票）
     existing_users_map = dict(
         db.execute(select(User.student_id, User.name)).all()
     )
@@ -209,9 +200,7 @@ async def upload_and_validate_excel(
             else:
                 seen_in_file[raw_sid] = row_num
 
-            if raw_sid in initial_sids:
-                row_errors.append("该学号已发放过初始电子票，不能重复导入发票")
-            elif raw_sid in existing_users_map and existing_users_map[raw_sid] != raw_name:
+            if raw_sid in existing_users_map and existing_users_map[raw_sid] != raw_name:
                 row_errors.append(
                     f"该学号在系统中已存在账号且登记姓名不一致（系统记录为 {existing_users_map[raw_sid]}）"
                 )
@@ -415,23 +404,8 @@ def commit_import_batch(
     if len(rows) != batch.valid_count or batch.error_count > 0:
         raise conflict("批次校验状态不一致，请重新上传校验", code="IMPORT_STATE_MISMATCH")
 
-    # 再次在事务内校验无重复初始发票及剩余可用票池
+    # 在事务内校验剩余可用票池并锁定涉及到的已有用户行
     requested_sids = [r.student_id for r in rows]
-    already_issued_sids = set(
-        db.execute(
-            select(User.student_id)
-            .join(Ticket, Ticket.initial_owner_id == User.id)
-            .where(Ticket.event_id == event.id, User.student_id.in_(requested_sids))
-        )
-        .scalars()
-        .all()
-    )
-    if already_issued_sids:
-        sample_dup = sorted(already_issued_sids)[:5]
-        raise conflict(
-            f"部分学号已发放过初始票（如 {', '.join(sample_dup)}），本次批次未执行发票",
-            code="DUPLICATE_INITIAL_ISSUANCE",
-        )
 
     used_ticket_nos = set(
         db.execute(select(Ticket.ticket_no).where(Ticket.event_id == event.id)).scalars().all()
@@ -451,7 +425,14 @@ def commit_import_batch(
 
     existing_users = {
         u.student_id: u
-        for u in db.execute(select(User).where(User.student_id.in_(requested_sids))).scalars().all()
+        for u in db.execute(
+            select(User)
+            .where(User.student_id.in_(requested_sids))
+            .order_by(User.id.asc())
+            .with_for_update()
+        )
+        .scalars()
+        .all()
     }
 
     created_users_count = 0
@@ -471,6 +452,7 @@ def commit_import_batch(
             )
             db.add(user)
             db.flush()
+            existing_users[row.student_id] = user
             create_credential_mail_job(
                 db,
                 user=user,

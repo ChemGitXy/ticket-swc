@@ -129,7 +129,9 @@ async function handleCommit() {
     toast.success(
       res.already_committed
         ? '该批次已确认过，未重复创建票据'
-        : `成功随机分配 ${res.issued_count} 张电子票！请前往「凭证邮件分发」确认批量发信`
+        : (res.draft_mail_jobs_count ?? 0) > 0
+          ? `成功随机分配 ${res.issued_count} 张电子票（新增 ${res.draft_mail_jobs_count} 封待发凭证邮件），请前往凭证邮件分发确认发信`
+          : `成功随机分配 ${res.issued_count} 张电子票（均为已有账号，沿用原登录凭证无需重复发信）`
     )
     await inspectBatch(currentBatch.value.id)
     await Promise.all([loadHistory(), loadEventPool()])
@@ -215,7 +217,7 @@ onMounted(() => {
         选择填写好的抢票结果 Excel 文件（.xlsx）
       </p>
       <p class="mt-1 text-xs text-gala-inkMuted">
-        学号请使用文本格式以保留前导零；同一学号仅限发放一张初始票，全批校验通过后方可确认出票。
+        学号请使用文本格式以保留前导零；支持分多批导入为同一学号叠加发票（已有账号沿用原登录凭证），全批校验通过后方可确认出票。
       </p>
       <label class="mt-4 inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg bg-gala-crimson px-5 text-xs font-semibold text-white transition hover:bg-gala-crimsonDark">
         <FileSpreadsheet class="h-4 w-4" />
