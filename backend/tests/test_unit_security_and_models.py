@@ -16,7 +16,10 @@ from app.core.security import (
     mask_email,
     mask_name,
     mask_student_id,
+    sanitize_invisible_text,
+    validate_person_name,
     validate_safe_person_field,
+    validate_student_id,
 )
 from app.db.base import utcnow
 from app.db.models import MailJob
@@ -46,6 +49,18 @@ def test_security_masking_encryption_and_log_desensitization():
         validate_safe_person_field("张,三", "姓名")
     with pytest.raises(ValueError):
         validate_safe_person_field("2023\n01", "学号")
+
+    # 隐藏零宽字符自动清理 + 7~8位纯数字学号 + 禁止含数字姓名校验
+    assert sanitize_invisible_text("\u200b\ufeff张三\u200d\u3000") == "张三"
+    assert validate_person_name("\u200b买买提•阿卜杜拉\ufeff") == "买买提·阿卜杜拉"
+    assert validate_student_id("\u200b00230001\ufeff") == "00230001"
+    assert validate_student_id("2471001") == "2471001"
+    for bad_name in ["张三1", "李四2027", "王,五", "张", "张 三"]:
+        with pytest.raises(ValueError):
+            validate_person_name(bad_name)
+    for bad_sid in ["230001", "202300019", "2023000A", "2023 001"]:
+        with pytest.raises(ValueError):
+            validate_student_id(bad_sid)
 
 
 def test_unique_admin_cli_constraint():

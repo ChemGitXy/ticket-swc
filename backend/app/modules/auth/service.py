@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.audit import record_audit
 from app.core.config import get_settings
-from app.core.exceptions import forbidden, service_unavailable, unauthorized
+from app.core.exceptions import bad_input, forbidden, service_unavailable, unauthorized
 from app.core.redis_client import enforce_rate_limit, get_redis
 from app.core.security import (
     constant_time_equals,
@@ -18,6 +18,9 @@ from app.core.security import (
     generate_session_id,
     hash_secret,
     mask_email,
+    sanitize_invisible_text,
+    validate_person_name,
+    validate_student_id,
     verify_secret,
 )
 from app.db.models import Admin, User
@@ -114,14 +117,13 @@ def login_student(
     client_ip: str,
     response: Response,
 ) -> dict[str, Any]:
-    clean_name = name.strip()
-    clean_sid = student_id.strip()
-    clean_cred = credential.strip()
+    raw_sid = sanitize_invisible_text(student_id)
+    clean_cred = sanitize_invisible_text(credential)
 
     # 按来源与学号组合限流，同时对单 IP 设宽松总阈值，避免校园共享出口被单人误伤
     enforce_rate_limit(
         "user_login_acct",
-        f"{client_ip}:{clean_sid}",
+        f"{client_ip}:{raw_sid[:32]}",
         limit=8,
         window_seconds=300,
         message="登录尝试次数过多，请 5 分钟后再试",
@@ -133,6 +135,12 @@ def login_student(
         window_seconds=60,
         message="当前网络登录请求过于密集，请稍后再试",
     )
+
+    try:
+        clean_name = validate_person_name(name, "学生姓名")
+        clean_sid = validate_student_id(raw_sid, "学号")
+    except ValueError as exc:
+        raise bad_input(str(exc)) from exc
 
     user = repository.get_user_by_student_id(db, clean_sid)
     if user is None:

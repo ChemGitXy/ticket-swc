@@ -10,9 +10,12 @@ import TransferCreateView from '@/views/TransferCreateView.vue'
 import { useAuthStore } from '@/stores/auth'
 import {
   formatShanghaiDateTime,
+  normalizeManualTicketNo,
   ticketStatusLabel,
   transferStateLabel,
   mailStateLabel,
+  validatePersonName,
+  validateStudentId,
 } from '@/utils/format'
 
 function makeTestRouter() {
@@ -46,6 +49,21 @@ describe('格式化工具与状态徽标', () => {
 
     const w2 = mount(StatusBadge, { props: { kind: 'mail', value: 'FAILED' } })
     expect(w2.text()).toBe('发送失败')
+  })
+
+  it('校验7~8位纯数字学号、无数字姓名、零宽字符清理与票号补零前置解析', () => {
+    expect(validateStudentId('\u200b00230001\ufeff')).toEqual({ value: '00230001', error: null })
+    expect(validateStudentId('2471001')).toEqual({ value: '2471001', error: null })
+    expect(validateStudentId('230001').error).toContain('7 至 8 位纯数字')
+    expect(validateStudentId('2023000A').error).toContain('7 至 8 位纯数字')
+
+    expect(validatePersonName('\u200b买买提•阿卜杜拉')).toEqual({
+      value: '买买提·阿卜杜拉',
+      error: null,
+    })
+    expect(validatePersonName('张三1').error).toContain('不能包含数字')
+    expect(normalizeManualTicketNo('NO.86')).toEqual({ value: '86', error: null })
+    expect(normalizeManualTicketNo('abc').error).toContain('纯数字')
   })
 })
 
@@ -262,7 +280,17 @@ describe('多票据列表展示与单张转票校验', () => {
     await wrapper.find('form').trigger('submit')
     expect(wrapper.text()).toContain('不能包含逗号分隔符')
 
+    await wrapper.find('#target-name').setValue('张三2')
+    await wrapper.find('#target-sid').setValue('20230009')
+    await wrapper.find('form').trigger('submit')
+    expect(wrapper.text()).toContain('不能包含数字')
+
     await wrapper.find('#target-name').setValue('合法姓名')
+    await wrapper.find('#target-sid').setValue('12345')
+    await wrapper.find('form').trigger('submit')
+    expect(wrapper.text()).toContain('7 至 8 位纯数字')
+
+    await wrapper.find('#target-sid').setValue('20230009')
     await wrapper.find('form').trigger('submit')
     expect(wrapper.text()).toContain('请先勾选确认已核对接收方姓名与学号无误')
   })

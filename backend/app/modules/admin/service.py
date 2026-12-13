@@ -17,7 +17,9 @@ from app.core.exceptions import bad_input, conflict, not_found
 from app.core.security import (
     generate_student_credential,
     hash_secret,
-    validate_safe_person_field,
+    sanitize_invisible_text,
+    validate_person_name,
+    validate_student_id,
 )
 from app.db.base import utcnow
 from app.db.models import Admin, AuditLog, EventConfig, Ticket, Transfer, User
@@ -426,12 +428,12 @@ def manual_issue_tickets(
 ) -> dict[str, Any]:
     """管理员从剩余票池中为指定姓名+学号+邮箱手动分配可选数量的票号。"""
     try:
-        clean_name = validate_safe_person_field(name, "姓名", max_len=64)
-        clean_sid = validate_safe_person_field(student_id, "学号", max_len=32)
+        clean_name = validate_person_name(name, "姓名")
+        clean_sid = validate_student_id(student_id, "学号")
     except ValueError as exc:
         raise bad_input(str(exc)) from exc
 
-    clean_email = email.strip().lower()
+    clean_email = sanitize_invisible_text(email).lower()
     clean_reason = reason.strip()
     if len(clean_reason) < 2:
         raise bad_input("请填写至少 2 个字的分配原因")

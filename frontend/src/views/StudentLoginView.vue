@@ -5,7 +5,12 @@ import { apiRequest, HttpApiError } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
 import type { PublicEventInfo } from '@/types/api'
-import { formatShanghaiDateTime } from '@/utils/format'
+import {
+  formatShanghaiDateTime,
+  sanitizeInvisibleText,
+  validatePersonName,
+  validateStudentId,
+} from '@/utils/format'
 import { HelpCircle, MapPin, CalendarClock, Ticket, ChevronDown, ChevronUp } from 'lucide-vue-next'
 
 const router = useRouter()
@@ -34,14 +39,27 @@ onMounted(async () => {
 
 async function handleSubmit() {
   errorMessage.value = ''
-  const cleanName = name.value.trim()
-  const cleanSid = studentId.value.trim()
-  const cleanCred = credential.value.trim()
+  const rawName = sanitizeInvisibleText(name.value)
+  const rawSid = sanitizeInvisibleText(studentId.value)
+  const cleanCred = sanitizeInvisibleText(credential.value)
 
-  if (!cleanName || !cleanSid || !cleanCred) {
+  if (!rawName || !rawSid || !cleanCred) {
     errorMessage.value = '请完整填写姓名、学号与邮件中的登录凭证'
     return
   }
+
+  const nameRes = validatePersonName(rawName, '学生姓名')
+  if (nameRes.error) {
+    errorMessage.value = nameRes.error
+    return
+  }
+  const sidRes = validateStudentId(rawSid, '学号')
+  if (sidRes.error) {
+    errorMessage.value = sidRes.error
+    return
+  }
+  const cleanName = nameRes.value
+  const cleanSid = sidRes.value
 
   try {
     await authStore.login({
@@ -151,9 +169,10 @@ async function handleSubmit() {
                   id="login-sid"
                   v-model="studentId"
                   type="text"
-                  inputmode="text"
+                  inputmode="numeric"
+                  maxlength="8"
                   autocomplete="username"
-                  placeholder="请输入完整学号（保留前导0）"
+                  placeholder="请输入 7~8 位数字学号（保留前导0）"
                   class="mt-1.5 block min-h-[44px] w-full rounded-lg border border-gala-border bg-white px-3.5 font-mono text-sm text-gala-ink placeholder:font-sans placeholder:text-stone-400 focus:border-gala-crimson focus:outline-none focus:ring-2 focus:ring-gala-crimson/15"
                 />
               </div>

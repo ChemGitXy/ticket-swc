@@ -7,7 +7,12 @@ import { apiRequest, HttpApiError } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toast'
 import type { InviteResolution, UserSessionInfo } from '@/types/api'
-import { formatShanghaiDateTime } from '@/utils/format'
+import {
+  formatShanghaiDateTime,
+  sanitizeInvisibleText,
+  validatePersonName,
+  validateStudentId,
+} from '@/utils/format'
 import { CheckCircle2, Mail, ShieldCheck, Ticket, UserCheck } from 'lucide-vue-next'
 
 const SESSION_INVITE_KEY = 'ephemeral_invite_token'
@@ -105,16 +110,29 @@ async function resolveCurrentInvite() {
 }
 
 async function handleInlineLogin() {
-  if (!loginName.value.trim() || !loginSid.value.trim() || !loginCred.value.trim()) {
+  const rawName = sanitizeInvisibleText(loginName.value)
+  const rawSid = sanitizeInvisibleText(loginSid.value)
+  const cleanCred = sanitizeInvisibleText(loginCred.value)
+  if (!rawName || !rawSid || !cleanCred) {
     toast.error('请完整填写您的姓名、学号与登录凭证')
+    return
+  }
+  const nameRes = validatePersonName(rawName, '接收人姓名')
+  if (nameRes.error) {
+    toast.error(nameRes.error)
+    return
+  }
+  const sidRes = validateStudentId(rawSid, '接收人学号')
+  if (sidRes.error) {
+    toast.error(sidRes.error)
     return
   }
   loggingIn.value = true
   try {
     await authStore.login({
-      name: loginName.value.trim(),
-      student_id: loginSid.value.trim(),
-      credential: loginCred.value.trim(),
+      name: nameRes.value,
+      student_id: sidRes.value,
+      credential: cleanCred,
     })
     toast.success('登录成功，正在核验目标接收人身份')
     await resolveCurrentInvite()
@@ -401,7 +419,9 @@ onMounted(async () => {
             <input
               v-model="loginSid"
               type="text"
-              placeholder="请输入您的完整学号"
+              inputmode="numeric"
+              maxlength="8"
+              placeholder="请输入您的 7~8 位数字学号"
               class="mt-1 block min-h-[42px] w-full rounded-lg border border-gala-border bg-white px-3 font-mono text-sm placeholder:font-sans"
             />
           </div>

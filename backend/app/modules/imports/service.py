@@ -19,7 +19,9 @@ from app.core.exceptions import bad_input, conflict, not_found
 from app.core.security import (
     generate_student_credential,
     hash_secret,
-    validate_safe_person_field,
+    sanitize_invisible_text,
+    validate_person_name,
+    validate_student_id,
 )
 from app.db.base import utcnow
 from app.db.models import Admin, ImportBatch, ImportRow, Ticket, User
@@ -80,7 +82,7 @@ def _extract_cell_text(cell: Any, *, is_student_id: bool = False) -> tuple[str, 
             if isinstance(val, bool):
                 return str(val), "学号格式无效"
             return str(val), None
-        text = str(val).strip()
+        text = sanitize_invisible_text(str(val))
         if "e+" in text.lower() or "e-" in text.lower():
             # 如文本直接写成了 2.023E+07
             return text, "学号疑似科学计数法文本，请核对并填写完整学号"
@@ -88,7 +90,7 @@ def _extract_cell_text(cell: Any, *, is_student_id: bool = False) -> tuple[str, 
 
     if isinstance(val, float) and val.is_integer():
         return str(int(val)), None
-    return str(val).strip(), None
+    return sanitize_invisible_text(str(val)), None
 
 
 async def upload_and_validate_excel(
@@ -171,7 +173,7 @@ async def upload_and_validate_excel(
             row_errors.append(f"姓名列：{err_name}")
         else:
             try:
-                raw_name = validate_safe_person_field(raw_name, "姓名", max_len=64)
+                raw_name = validate_person_name(raw_name, "姓名")
             except ValueError as exc:
                 row_errors.append(str(exc))
 
@@ -179,9 +181,12 @@ async def upload_and_validate_excel(
             row_errors.append(f"学号列：{err_sid}")
         else:
             try:
-                raw_sid = validate_safe_person_field(raw_sid, "学号", max_len=32)
+                raw_sid = validate_student_id(raw_sid, "学号")
             except ValueError as exc:
-                row_errors.append(str(exc))
+                err_text = str(exc)
+                if raw_sid.isdigit() and len(raw_sid) < 7:
+                    err_text = "学号必须为 7 至 8 位纯数字（若含前导零被吞，请将单元格设为文本格式补齐）"
+                row_errors.append(err_text)
 
         if err_email:
             row_errors.append(f"邮箱列：{err_email}")

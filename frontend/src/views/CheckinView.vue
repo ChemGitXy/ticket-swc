@@ -2,7 +2,12 @@
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import jsQR from 'jsqr'
-import { formatShanghaiDateTime } from '@/utils/format'
+import {
+  formatShanghaiDateTime,
+  normalizeManualTicketNo,
+  sanitizeInvisibleText,
+  validateStudentId,
+} from '@/utils/format'
 import {
   ScanLine,
   Camera,
@@ -542,13 +547,23 @@ function handleScanSubmit() {
 }
 
 function handleManualSubmit() {
-  const sid = manualStudentId.value.trim()
-  const tno = manualTicketNo.value.trim()
-  if (!sid || !tno) {
+  const rawSid = sanitizeInvisibleText(manualStudentId.value)
+  const rawTno = sanitizeInvisibleText(manualTicketNo.value)
+  if (!rawSid || !rawTno) {
     showBanner('warn', '请输入完整信息', '手动核验需同时填写学号和票号。', 5000)
     return
   }
-  submitVerify({ student_id: sid, ticket_no: tno })
+  const sidRes = validateStudentId(rawSid, '学号')
+  if (sidRes.error) {
+    showBanner('warn', '学号格式有误', sidRes.error, 5000)
+    return
+  }
+  const tnoRes = normalizeManualTicketNo(rawTno)
+  if (tnoRes.error) {
+    showBanner('warn', '票号格式有误', tnoRes.error, 5000)
+    return
+  }
+  submitVerify({ student_id: sidRes.value, ticket_no: tnoRes.value })
 }
 
 function handleScanBlur() {
@@ -923,15 +938,17 @@ onBeforeUnmount(() => {
                 <input
                   v-model="manualStudentId"
                   type="text"
-                  maxlength="32"
-                  placeholder="学号（保留前导零）"
+                  inputmode="numeric"
+                  maxlength="8"
+                  placeholder="7~8位数字学号（保留前导0）"
                   class="min-h-[40px] rounded-lg border border-gala-border bg-white px-3 font-mono text-xs focus:border-gala-crimson focus:outline-none focus:ring-2 focus:ring-gala-crimson/15"
                 />
                 <input
                   v-model="manualTicketNo"
                   type="text"
-                  maxlength="32"
-                  placeholder="票号（如 0086）"
+                  inputmode="numeric"
+                  maxlength="12"
+                  placeholder="票号（如 86 或 0086，自动补零）"
                   class="min-h-[40px] rounded-lg border border-gala-border bg-white px-3 font-mono text-xs focus:border-gala-crimson focus:outline-none focus:ring-2 focus:ring-gala-crimson/15"
                 />
                 <button

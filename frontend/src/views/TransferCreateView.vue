@@ -5,7 +5,13 @@ import MobileFrame from '@/components/MobileFrame.vue'
 import { apiRequest, HttpApiError } from '@/api/client'
 import { useToastStore } from '@/stores/toast'
 import type { TicketDetail } from '@/types/api'
-import { copyTextSafely, formatShanghaiDateTime } from '@/utils/format'
+import {
+  copyTextSafely,
+  formatShanghaiDateTime,
+  sanitizeInvisibleText,
+  validatePersonName,
+  validateStudentId,
+} from '@/utils/format'
 import { Copy, Check, AlertTriangle, ArrowLeft } from 'lucide-vue-next'
 
 const route = useRoute()
@@ -44,16 +50,24 @@ onMounted(async () => {
 
 async function handleCreateTransfer() {
   errorMsg.value = ''
-  const cleanName = targetName.value.trim()
-  const cleanSid = targetStudentId.value.trim()
-  if (!cleanName || !cleanSid) {
+  const rawName = sanitizeInvisibleText(targetName.value)
+  const rawSid = sanitizeInvisibleText(targetStudentId.value)
+  if (!rawName || !rawSid) {
     errorMsg.value = '请完整填写接收方真实姓名与学号'
     return
   }
-  if (cleanName.includes(',') || cleanSid.includes(',')) {
-    errorMsg.value = '姓名与学号不能包含逗号分隔符'
+  const nameRes = validatePersonName(rawName, '接收方姓名')
+  if (nameRes.error) {
+    errorMsg.value = nameRes.error
     return
   }
+  const sidRes = validateStudentId(rawSid, '接收方学号')
+  if (sidRes.error) {
+    errorMsg.value = sidRes.error
+    return
+  }
+  const cleanName = nameRes.value
+  const cleanSid = sidRes.value
   if (!confirmedIdentity.value) {
     errorMsg.value = '请先勾选确认已核对接收方姓名与学号无误'
     return
@@ -203,7 +217,9 @@ async function handleCopyLink() {
           id="target-sid"
           v-model="targetStudentId"
           type="text"
-          placeholder="请输入接收方完整学号（保留前导0）"
+          inputmode="numeric"
+          maxlength="8"
+          placeholder="请输入接收方 7~8 位数字学号（保留前导0）"
           class="mt-1.5 block min-h-[44px] w-full rounded-lg border border-gala-border bg-white px-3.5 font-mono text-sm text-gala-ink placeholder:font-sans focus:border-gala-crimson focus:outline-none focus:ring-2 focus:ring-gala-crimson/15"
         />
       </div>

@@ -25,7 +25,9 @@ from app.core.security import (
     constant_time_equals,
     generate_csrf_token,
     generate_session_id,
+    sanitize_invisible_text,
     validate_safe_person_field,
+    validate_student_id,
     verify_secret,
 )
 from app.db.base import utcnow
@@ -39,6 +41,8 @@ CHECKIN_CSRF_COOKIE = "checkin_csrf_token"
 CHECKIN_SESSION_TTL = 12 * 3600
 
 _REQUEST_ID_RE = re.compile(r"^[0-9A-Za-z_-]{8,64}$")
+_TICKET_PREFIX_RE = re.compile(r"^(?:no\.?|#)\s*", re.IGNORECASE)
+_DIGITS_ONLY_RE = re.compile(r"^[0-9]{1,12}$")
 
 RESULT_SUCCESS = "success"
 RESULT_NOT_FOUND = "not_found"
@@ -270,30 +274,46 @@ def parse_checkin_input(
     payload: str | None,
     student_id: str | None,
     ticket_no: str | None,
-) -> tuple[str, str] | None:
-    """解析扫码枪二维码原文（学号,票号）或手动输入的学号与票号。"""
+    ticket_width: int = 4,
+) -> tuple[tuple[str, str] | None, str | None]:
+    """解析扫码二维码原文（学号,票号）或手动输入的学号与票号（手动输入支持自动补前导零）。"""
+    qr_err = "无该学生信息（二维码格式不正确或受中文输入法干扰）"
     if payload is not None and payload.strip():
-        raw = payload.lstrip("\ufeff").strip()
-        if "\n" in raw or "\r" in raw:
-            return None
+        if "\n" in payload or "\r" in payload:
+            return None, qr_err
+        raw = sanitize_invisible_text(payload)
         # 兼容中文输入法下扫码枪误输出的全角逗号
         normalized = raw.replace("，", ",")
         try:
             rows = list(csv.reader(io.StringIO(normalized)))
         except csv.Error:
-            return None
+            return None, qr_err
         if len(rows) != 1 or len(rows[0]) != 2:
-            return None
+            return None, qr_err
         raw_sid, raw_tno = rows[0]
-        sid = raw_sid.strip()
-        tno = raw_tno.strip()
-    else:
-        sid = (student_id or "").strip()
-        tno = (ticket_no or "").strip()
+        try:
+            sid = validate_student_id(raw_sid, "学号")
+        except ValueError:
+            return None, qr_err
+        tno = sanitize_invisible_text(raw_tno)
+        if not _DIGITS_ONLY_RE.fullmatch(tno) or int(tno) <= 0:
+            return None, qr_err
+        if len(tno) < ticket_width:
+            tno = tno.zfill(ticket_width)
+        return (sid, tno), None
 
-    if not sid or not tno or len(sid) > 32 or len(tno) > 32:
-        return None
-    return sid, tno
+    try:
+        sid = validate_student_id(student_id or "", "学号")
+    except ValueError as exc:
+        return None, str(exc)
+
+    raw_tno = sanitize_invisible_text(ticket_no or "")
+    clean_tno = _TICKET_PREFIX_RE.sub("", raw_tno).strip()
+    if not clean_tno or not _DIGITS_ONLY_RE.fullmatch(clean_tno) or int(clean_tno) <= 0:
+        return None, "票号必须为纯数字（如 86 或 0086）"
+    if len(clean_tno) < ticket_width:
+        clean_tno = clean_tno.zfill(ticket_width)
+    return (sid, clean_tno), None
 
 
 def _ticket_info(ticket: Ticket, owner: User | None) -> dict[str, Any]:
@@ -431,11 +451,16 @@ def verify_ticket_checkin(
             "stats": get_checkin_stats(db, event),
         }
 
-    parsed = parse_checkin_input(payload=payload, student_id=student_id, ticket_no=ticket_no)
+    parsed, parse_err = parse_checkin_input(
+        payload=payload,
+        student_id=student_id,
+        ticket_no=ticket_no,
+        ticket_width=event.ticket_width,
+    )
     if parsed is None:
         return {
             "result": RESULT_INVALID_PAYLOAD,
-            "message": "无该学生信息（二维码格式不正确或受中文输入法干扰）",
+            "message": parse_err or "无该学生信息（二维码格式不正确或受中文输入法干扰）",
             "ticket": None,
             "stats": get_checkin_stats(db, event),
         }

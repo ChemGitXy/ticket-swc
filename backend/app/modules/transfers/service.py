@@ -35,7 +35,8 @@ from app.core.security import (
     mask_email,
     mask_name,
     mask_student_id,
-    validate_safe_person_field,
+    validate_person_name,
+    validate_student_id,
 )
 from app.db.base import utcnow
 from app.db.models import Ticket, Transfer, User
@@ -88,8 +89,8 @@ def create_transfer(
     target_student_id: str,
 ) -> dict[str, Any]:
     try:
-        clean_name = validate_safe_person_field(target_name, "接收方姓名", max_len=64)
-        clean_sid = validate_safe_person_field(target_student_id, "接收方学号", max_len=32)
+        clean_name = validate_person_name(target_name, "接收方姓名")
+        clean_sid = validate_student_id(target_student_id, "接收方学号")
     except ValueError as exc:
         raise bad_input(str(exc)) from exc
 

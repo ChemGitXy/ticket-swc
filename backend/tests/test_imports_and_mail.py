@@ -28,14 +28,17 @@ def test_import_validation_idempotency_range_lock_and_mail_retry(app):
     )
     assert patch_resp.status_code == 200
 
-    # 3. 含重复学号、逗号分隔符、邮箱格式错误、公式注入的名单拒绝提交（AC02）
+    # 3. 含重复学号、姓名带数字、学号非7~8位纯数字、逗号分隔符、邮箱格式错误、公式注入的名单拒绝提交（AC02）
     bad_xlsx = make_excel_bytes(
         [
-            ["王五", "00101", "wangwu@example.com"],
-            ["王五重复", "00101", "dup@example.com"],
-            ["英,文逗号", "00102", "comma@example.com"],
-            ["邮箱错", "00103", "not-an-email"],
-            ["=1+1", "00104", "formula@example.com"],
+            ["王五", "00230101", "wangwu@example.com"],
+            ["王五重复", "00230101", "dup@example.com"],
+            ["张三2", "20230105", "digitname@example.com"],
+            ["位数不足", "230106", "short@example.com"],
+            ["含字母学号", "2023010A", "alpha@example.com"],
+            ["英,文逗号", "20230102", "comma@example.com"],
+            ["邮箱错", "20230103", "not-an-email"],
+            ["=1+1", "20230104", "formula@example.com"],
         ]
     )
     r_bad = admin.post(
@@ -46,7 +49,7 @@ def test_import_validation_idempotency_range_lock_and_mail_retry(app):
     assert r_bad.status_code == 200
     bad_data = r_bad.json()["data"]
     assert bad_data["state"] == "VALIDATION_FAILED"
-    assert bad_data["error_count"] == 4
+    assert bad_data["error_count"] == 7
     assert bad_data["can_commit"] is False
 
     # 尝试强行 commit 失败批次必须被 409 拒绝且不产生任何票据
@@ -57,8 +60,9 @@ def test_import_validation_idempotency_range_lock_and_mail_retry(app):
     assert r_bad_commit.status_code == 409
 
     # 4. 超出剩余容量（6 人 > 5 张票）应整体校验失败（AC02）
+    cn_nums = ["甲", "乙", "丙", "丁", "戊", "己"]
     over_xlsx = make_excel_bytes(
-        [[f"学生{i}", f"20230{i}", f"s{i}@example.com"] for i in range(1, 7)]
+        [[f"学生{cn_nums[i]}", f"2023000{i + 1}", f"s{i + 1}@example.com"] for i in range(6)]
     )
     r_over = admin.post(
         "/api/v1/admin/imports",
@@ -68,12 +72,12 @@ def test_import_validation_idempotency_range_lock_and_mail_retry(app):
     assert r_over.json()["data"]["can_commit"] is False
     assert len(r_over.json()["data"]["error_summary"]["global_errors"]) == 1
 
-    # 5. 合法名单导入（含前导零学号、1封临时失败邮箱、1封永久失败邮箱）（AC01, AC03）
+    # 5. 合法名单导入（含零宽隐藏字符自动清理、8位前导零学号、7位研究生学号、1封临时失败邮箱、1封永久失败邮箱）（AC01, AC03）
     good_xlsx = make_excel_bytes(
         [
-            ["张三", "002301", "ok1@example.com"],
-            ["李四", "002302", "retry_me@tempfail.example.org"],
-            ["赵六", "002303", "bounce@permfail.example.org"],
+            ["\u200b张三\ufeff", "0023\u200b0001", "ok1@example.com"],
+            ["李四", "2471002", "retry_me@tempfail.example.org"],
+            ["赵六", "20230003", "bounce@permfail.example.org"],
         ]
     )
     r_good = admin.post(
@@ -103,8 +107,8 @@ def test_import_validation_idempotency_range_lock_and_mail_retry(app):
     assert lock_resp.status_code == 409
     assert lock_resp.json()["code"] == "TICKET_RANGE_LOCKED"
 
-    # 再次导入包含历史已发票学号 002301 但姓名不一致的表格，必须报错拒绝
-    mismatch_hist_xlsx = make_excel_bytes([["张四", "002301", "ok1@example.com"]])
+    # 再次导入包含历史已发票学号 00230001 但姓名不一致的表格，必须报错拒绝
+    mismatch_hist_xlsx = make_excel_bytes([["张四", "00230001", "ok1@example.com"]])
     r_mismatch_hist = admin.post(
         "/api/v1/admin/imports",
         files={"file": ("mismatch_hist.xlsx", mismatch_hist_xlsx, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
@@ -112,8 +116,8 @@ def test_import_validation_idempotency_range_lock_and_mail_retry(app):
     )
     assert r_mismatch_hist.json()["data"]["can_commit"] is False
 
-    # 再次导入包含历史已发票学号 002301（姓名一致）的新批次表格，应允许叠加发放第 2 张票且不重复建号/发初始凭证
-    dup_hist_xlsx = make_excel_bytes([["张三", "002301", "ok1@example.com"]])
+    # 再次导入包含历史已发票学号 00230001（姓名一致）的新批次表格，应允许叠加发放第 2 张票且不重复建号/发初始凭证
+    dup_hist_xlsx = make_excel_bytes([["张三", "00230001", "ok1@example.com"]])
     r_dup_hist = admin.post(
         "/api/v1/admin/imports",
         files={"file": ("dup_hist.xlsx", dup_hist_xlsx, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},

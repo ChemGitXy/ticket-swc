@@ -19,6 +19,15 @@ _ph = PasswordHasher(time_cost=2, memory_cost=19456, parallelism=1)
 _ARGON2_SEM = threading.BoundedSemaphore(3)
 
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
+_INVISIBLE_CHAR_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u00ad]")
+_MULTI_SPACE_RE = re.compile(r" +")
+_MIDDLE_DOT_VARIANTS_RE = re.compile(r"[•・∙⋅]")
+_DIGIT_RE = re.compile(r"[0-9０-９]")
+_STUDENT_ID_RE = re.compile(r"^[0-9]{7,8}$")
+_CJK_NAME_RE = re.compile(
+    r"^[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+(?:·[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+)*$"
+)
+_EN_NAME_RE = re.compile(r"^[A-Za-z]+(?:[ ·-][A-Za-z]+)*$")
 
 
 def hash_secret(plain: str) -> str:
@@ -81,18 +90,60 @@ def decrypt_mail_payload(ciphertext: str) -> dict[str, Any]:
     return json.loads(raw.decode("utf-8"))
 
 
+def sanitize_invisible_text(value: str | None) -> str:
+    if not value:
+        return ""
+    cleaned = _INVISIBLE_CHAR_RE.sub("", value)
+    cleaned = cleaned.replace("\u3000", " ").replace("\u00a0", " ")
+    return cleaned.strip()
+
+
 def validate_safe_person_field(value: str, field_label: str, max_len: int = 64) -> str:
-    cleaned = (value or "").strip()
+    cleaned = sanitize_invisible_text(value)
     if not cleaned:
         raise ValueError(f"{field_label}不能为空")
     if len(cleaned) > max_len:
         raise ValueError(f"{field_label}长度不能超过 {max_len} 个字符")
-    if "," in cleaned or "，" in cleaned and field_label == "学号":
+    if "," in cleaned or ("，" in cleaned and field_label == "学号"):
         raise ValueError(f"{field_label}不能包含逗号分隔符")
     if "," in cleaned:
         raise ValueError(f"{field_label}不能包含英文逗号")
     if _CONTROL_CHAR_RE.search(cleaned):
         raise ValueError(f"{field_label}包含非法控制字符")
+    return cleaned
+
+
+def validate_person_name(value: str, field_label: str = "姓名", max_len: int = 32) -> str:
+    cleaned = sanitize_invisible_text(value)
+    cleaned = _MIDDLE_DOT_VARIANTS_RE.sub("·", cleaned)
+    cleaned = _MULTI_SPACE_RE.sub(" ", cleaned)
+    if not cleaned:
+        raise ValueError(f"{field_label}不能为空")
+    if "," in cleaned or "，" in cleaned:
+        raise ValueError(f"{field_label}不能包含逗号分隔符")
+    if _CONTROL_CHAR_RE.search(cleaned):
+        raise ValueError(f"{field_label}包含非法控制字符")
+    if _DIGIT_RE.search(cleaned):
+        raise ValueError(f"{field_label}不能包含数字")
+    if len(cleaned) < 2:
+        raise ValueError(f"{field_label}长度至少为 2 个字符")
+    if len(cleaned) > max_len:
+        raise ValueError(f"{field_label}长度不能超过 {max_len} 个字符")
+    if not (_CJK_NAME_RE.fullmatch(cleaned) or _EN_NAME_RE.fullmatch(cleaned)):
+        raise ValueError(f"{field_label}格式不正确（仅限中英文姓名，不能含数字、空格或特殊符号）")
+    return cleaned
+
+
+def validate_student_id(value: str, field_label: str = "学号") -> str:
+    cleaned = sanitize_invisible_text(value)
+    if not cleaned:
+        raise ValueError(f"{field_label}不能为空")
+    if "," in cleaned or "，" in cleaned:
+        raise ValueError(f"{field_label}不能包含逗号分隔符")
+    if _CONTROL_CHAR_RE.search(cleaned):
+        raise ValueError(f"{field_label}包含非法控制字符")
+    if not _STUDENT_ID_RE.fullmatch(cleaned):
+        raise ValueError(f"{field_label}必须为 7 至 8 位纯数字")
     return cleaned
 
 

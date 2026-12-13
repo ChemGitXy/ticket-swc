@@ -167,7 +167,7 @@ def test_online_checkin_full_workflow_and_passcode_invalidation(app):
     exported_sources = {ws.cell(r, 3).value: ws.cell(r, 4).value for r in range(2, 4)}
     assert exported_sources == {tno1: "检票台检票", tno2: "管理员检票"}
 
-    # 10. 管理员撤销检票后允许重新检票
+    # 10. 管理员撤销检票后允许重新检票，且检票台手动输入不带前导零或带 NO. 前缀均可自动补零核验
     undo_resp = admin.post(
         f"/api/v1/admin/tickets/{tk1_id}/undo-checkin",
         json={"reason": "测试误扫撤销", "confirm": True},
@@ -175,6 +175,29 @@ def test_online_checkin_full_workflow_and_passcode_invalidation(app):
     )
     assert undo_resp.status_code == 200
     assert undo_resp.json()["data"]["checked_in"] is False
+
+    v_bad_manual_sid = staff.post(
+        "/api/v1/checkin/verify",
+        json={"student_id": "231001", "ticket_no": tno1, "request_id": str(uuid.uuid4())},
+        headers=staff_headers,
+    )
+    assert v_bad_manual_sid.json()["data"]["result"] == "invalid_payload"
+
+    v_bad_manual_tno = staff.post(
+        "/api/v1/checkin/verify",
+        json={"student_id": "00231001", "ticket_no": "ABC", "request_id": str(uuid.uuid4())},
+        headers=staff_headers,
+    )
+    assert v_bad_manual_tno.json()["data"]["result"] == "invalid_payload"
+
+    unpadded_tno1 = f"NO.{int(tno1)}"
+    v_manual_autopad = staff.post(
+        "/api/v1/checkin/verify",
+        json={"student_id": "\u200b00231001", "ticket_no": unpadded_tno1, "request_id": str(uuid.uuid4())},
+        headers=staff_headers,
+    )
+    assert v_manual_autopad.json()["data"]["result"] == "success"
+    assert v_manual_autopad.json()["data"]["ticket"]["ticket_no"] == tno1
 
     # 11. 管理员重置口令后，旧志愿者会话立即失效
     admin.patch(

@@ -98,6 +98,79 @@ export function triggerBrowserDownload(url: string) {
   document.body.removeChild(link)
 }
 
+const INVISIBLE_CHAR_RE = /[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u00ad]/g
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/
+const MIDDLE_DOT_VARIANTS_RE = /[•・∙⋅]/g
+const DIGIT_RE = /[0-9０-９]/
+const STUDENT_ID_RE = /^[0-9]{7,8}$/
+const CJK_NAME_RE =
+  /^[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+(?:·[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+)*$/
+const EN_NAME_RE = /^[A-Za-z]+(?:[ ·-][A-Za-z]+)*$/
+
+export function sanitizeInvisibleText(raw: string | null | undefined): string {
+  if (!raw) return ''
+  return raw
+    .replace(INVISIBLE_CHAR_RE, '')
+    .replace(/[\u3000\u00a0]/g, ' ')
+    .trim()
+}
+
+export function validatePersonName(
+  raw: string,
+  label = '姓名',
+): { value: string; error: string | null } {
+  const cleaned = sanitizeInvisibleText(raw)
+    .replace(MIDDLE_DOT_VARIANTS_RE, '·')
+    .replace(/ +/g, ' ')
+  if (!cleaned) return { value: '', error: `${label}不能为空` }
+  if (cleaned.includes(',') || cleaned.includes('，')) {
+    return { value: cleaned, error: `${label}不能包含逗号分隔符` }
+  }
+  if (CONTROL_CHAR_RE.test(cleaned)) {
+    return { value: cleaned, error: `${label}包含非法控制字符` }
+  }
+  if (DIGIT_RE.test(cleaned)) {
+    return { value: cleaned, error: `${label}不能包含数字` }
+  }
+  if (cleaned.length < 2) {
+    return { value: cleaned, error: `${label}长度至少为 2 个字符` }
+  }
+  if (cleaned.length > 32) {
+    return { value: cleaned, error: `${label}长度不能超过 32 个字符` }
+  }
+  if (!CJK_NAME_RE.test(cleaned) && !EN_NAME_RE.test(cleaned)) {
+    return {
+      value: cleaned,
+      error: `${label}格式不正确（仅限中英文姓名，不能含数字、空格或特殊符号）`,
+    }
+  }
+  return { value: cleaned, error: null }
+}
+
+export function validateStudentId(
+  raw: string,
+  label = '学号',
+): { value: string; error: string | null } {
+  const cleaned = sanitizeInvisibleText(raw)
+  if (!cleaned) return { value: '', error: `${label}不能为空` }
+  if (cleaned.includes(',') || cleaned.includes('，')) {
+    return { value: cleaned, error: `${label}不能包含逗号分隔符` }
+  }
+  if (CONTROL_CHAR_RE.test(cleaned) || !STUDENT_ID_RE.test(cleaned)) {
+    return { value: cleaned, error: `${label}必须为 7 至 8 位纯数字` }
+  }
+  return { value: cleaned, error: null }
+}
+
+export function normalizeManualTicketNo(raw: string): { value: string; error: string | null } {
+  const cleaned = sanitizeInvisibleText(raw).replace(/^(?:no\.?|#)\s*/i, '').trim()
+  if (!cleaned) return { value: '', error: '票号不能为空' }
+  if (!/^[0-9]{1,12}$/.test(cleaned) || Number(cleaned) <= 0) {
+    return { value: cleaned, error: '票号必须为纯数字（如 86 或 0086，系统会自动补齐前导零）' }
+  }
+  return { value: cleaned, error: null }
+}
+
 export async function copyTextSafely(text: string): Promise<boolean> {
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
     try {

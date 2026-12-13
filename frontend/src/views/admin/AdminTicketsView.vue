@@ -3,7 +3,13 @@ import { computed, onMounted, ref } from 'vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { apiRequest, HttpApiError } from '@/api/client'
 import { useToastStore } from '@/stores/toast'
-import { formatShanghaiDateTime, triggerBrowserDownload } from '@/utils/format'
+import {
+  formatShanghaiDateTime,
+  sanitizeInvisibleText,
+  triggerBrowserDownload,
+  validatePersonName,
+  validateStudentId,
+} from '@/utils/format'
 import { Download, Ban, Search, TicketPlus, CheckCircle2 } from 'lucide-vue-next'
 
 interface PoolSummary {
@@ -111,15 +117,27 @@ function openManualIssueModal() {
 }
 
 async function submitManualIssue() {
-  const cleanName = manualName.value.trim()
-  const cleanSid = manualStudentId.value.trim()
-  const cleanEmail = manualEmail.value.trim()
+  const rawName = sanitizeInvisibleText(manualName.value)
+  const rawSid = sanitizeInvisibleText(manualStudentId.value)
+  const cleanEmail = sanitizeInvisibleText(manualEmail.value)
   const cleanReason = manualReason.value.trim()
 
-  if (!cleanName || !cleanSid || !cleanEmail) {
+  if (!rawName || !rawSid || !cleanEmail) {
     toast.error('请完整填写姓名、学号与邮箱')
     return
   }
+  const nameRes = validatePersonName(rawName, '姓名')
+  if (nameRes.error) {
+    toast.error(nameRes.error)
+    return
+  }
+  const sidRes = validateStudentId(rawSid, '学号')
+  if (sidRes.error) {
+    toast.error(sidRes.error)
+    return
+  }
+  const cleanName = nameRes.value
+  const cleanSid = sidRes.value
   if (manualCount.value < 1 || manualCount.value > maxManualCount.value) {
     toast.error(`单次分配票数需在 1 至 ${maxManualCount.value} 张之间`)
     return
@@ -468,9 +486,10 @@ onMounted(loadTickets)
             <input
               v-model="manualStudentId"
               type="text"
+              inputmode="numeric"
               required
-              maxlength="32"
-              placeholder="例如：20230001"
+              maxlength="8"
+              placeholder="7~8 位数字，如 20230001"
               class="mt-1 block min-h-[40px] w-full rounded-lg border border-gala-border bg-white px-3 font-mono text-xs"
             />
           </div>
