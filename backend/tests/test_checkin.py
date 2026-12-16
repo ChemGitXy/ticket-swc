@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import csv
 import io
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 from fastapi.testclient import TestClient
+from openpyxl import load_workbook
 
 from app.db.session import get_session_factory
 from app.modules.checkin.service import verify_ticket_checkin
@@ -153,19 +153,29 @@ def test_online_checkin_full_workflow_and_passcode_invalidation(app):
 
     exp_checked = admin.get("/api/v1/admin/export/tickets?checked_in_only=true")
     assert exp_checked.status_code == 200
-    assert exp_checked.headers["content-type"].startswith("text/csv")
-    assert ".csv" in exp_checked.headers["content-disposition"]
-    csv_text = exp_checked.content.decode("utf-8-sig")
-    csv_rows = list(csv.reader(io.StringIO(csv_text)))
-    assert csv_rows[0] == ["票号", "学号", "姓名"]
+    assert (
+        exp_checked.headers["content-type"]
+        == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    assert ".xlsx" in exp_checked.headers["content-disposition"]
+    wb = load_workbook(io.BytesIO(exp_checked.content))
+    assert wb.sheetnames == ["门票名单"]
+    ws = wb["门票名单"]
+    assert ws.freeze_panes == "A2"
+    assert [ws.cell(1, 1).value, ws.cell(1, 2).value] == ["学号", "票号"]
+    assert str(ws.cell(1, 1).fill.start_color.rgb).upper().endswith("C00000")
+    assert str(ws.cell(1, 2).fill.start_color.rgb).upper().endswith("C00000")
+    assert ws.cell(2, 1).number_format == "@"
+    assert ws.cell(2, 2).number_format == "@"
     expected_data = sorted(
         [
-            [tno1, "00231001", "检票甲"],
-            [tno2, "20231002", "检票乙"],
+            ["00231001", tno1],
+            ["20231002", tno2],
         ],
-        key=lambda row: row[0],
+        key=lambda row: row[1],
     )
-    assert csv_rows[1:] == expected_data
+    actual_rows = [[ws.cell(r, 1).value, ws.cell(r, 2).value] for r in range(2, ws.max_row + 1)]
+    assert actual_rows == expected_data
 
     # 10. 管理员撤销检票后允许重新检票，且检票台手动输入不带前导零或带 NO. 前缀均可自动补零核验
     undo_resp = admin.post(

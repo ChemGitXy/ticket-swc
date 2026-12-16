@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import csv
 import io
 import secrets
 import uuid
@@ -922,19 +921,37 @@ def export_valid_tickets_excel(
     valid_rows = db.execute(valid_stmt.order_by(Ticket.ticket_no.asc())).all()
 
     ts_compact = now.astimezone(SHANGHAI_TZ).strftime("%Y%m%d_%H%M%S")
+    media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     if checked_in_only:
-        sio = io.StringIO()
-        writer = csv.writer(sio, lineterminator="\r\n")
-        writer.writerow(["票号", "学号", "姓名"])
-        for u_name, u_sid, t_no, *_rest in valid_rows:
-            writer.writerow([
-                _safe_excel_text(t_no),
-                _safe_excel_text(u_sid),
-                _safe_excel_text(u_name),
-            ])
-        file_bytes = sio.getvalue().encode("utf-8-sig")
-        cn_filename = f"已检票名单_{len(valid_rows)}张_{ts_compact}.csv"
-        media_type = "text/csv; charset=utf-8"
+        wb = Workbook()
+        ws_data = wb.active
+        assert ws_data is not None
+        ws_data.title = "门票名单"
+        ws_data.freeze_panes = "A2"
+
+        header_font = Font(bold=True, color="FFFFFF")
+        header_fill = PatternFill(fill_type="solid", start_color="C00000", end_color="C00000")
+        for col_idx, title in enumerate(["学号", "票号"], start=1):
+            cell = ws_data.cell(row=1, column=col_idx, value=title)
+            cell.font = header_font
+            cell.fill = header_fill
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+            cell.number_format = "@"
+
+        for row_idx, (_u_name, u_sid, t_no, *_rest) in enumerate(valid_rows, start=2):
+            for col_idx, raw_val in enumerate((u_sid, t_no), start=1):
+                c = ws_data.cell(row=row_idx, column=col_idx)
+                c.value = _safe_excel_text(raw_val)
+                c.data_type = "s"
+                c.number_format = "@"
+
+        ws_data.column_dimensions["A"].width = 20
+        ws_data.column_dimensions["B"].width = 18
+
+        buf = io.BytesIO()
+        wb.save(buf)
+        file_bytes = buf.getvalue()
+        cn_filename = f"已检票名单_{len(valid_rows)}张_{ts_compact}.xlsx"
     else:
         wb = Workbook()
         ws_data = wb.active
@@ -1025,7 +1042,6 @@ def export_valid_tickets_excel(
             cn_filename = f"最终有效持票名单_{len(valid_rows)}张_{ts_compact}.xlsx"
         else:
             cn_filename = f"临时快照_转票未截止_{len(valid_rows)}张_{ts_compact}.xlsx"
-        media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
     record_audit(
         db,
@@ -1037,7 +1053,7 @@ def export_valid_tickets_excel(
         metadata={
             "is_final": is_final,
             "checked_in_only": checked_in_only,
-            "format": "csv" if checked_in_only else "xlsx",
+            "format": "xlsx",
             "exported_ticket_count": len(valid_rows),
             "exported_at": format_iso_shanghai(now),
         },

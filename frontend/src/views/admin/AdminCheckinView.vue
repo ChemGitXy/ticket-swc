@@ -200,7 +200,7 @@ onMounted(loadTickets)
         @click="downloadCheckedInExport"
       >
         <Download class="h-4 w-4" />
-        <span>导出已检票名单 (.csv)</span>
+        <span>导出已检票名单 (.xlsx)</span>
       </button>
     </div>
 
